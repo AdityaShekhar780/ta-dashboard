@@ -1202,7 +1202,7 @@ function CandidateModal({ modalData, onClose }) {
               <table className="jobs" style={{ margin: 0, width: '100%' }}>
                 <thead>
                   <tr>
-                    <th>Role / Job</th>
+                    <th>Job ID</th>
                     <th>Job Name</th>
                     <th>Candidate Name</th>
                     <th>Contact Number</th>
@@ -1243,8 +1243,8 @@ function CandidateModal({ modalData, onClose }) {
 
                     return (
                       <tr key={`${c.jobId || 'j'}-${c.email || c.name || 'cand'}-${idx}`}>
-                        <td className="mono">{c.jobId || c.role || '—'}</td>
-                        <td>{detail.jobName || c.jobName || '—'}</td>
+                        <td className="mono">{c.jobId || '—'}</td>
+                        <td>{detail.jobName || c.jobName || c.role || '—'}</td>
                         <td style={{ fontWeight: 600 }}>{detail.name || c.name || '—'}</td>
                         <td className="mono">{detail.phone || c.phone || '—'}</td>
                         <td>{detail.email || c.email || '—'}</td>
