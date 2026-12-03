@@ -1976,7 +1976,7 @@ function CostAndRoiAnalyticsSection({
   selectedBu,
 }) {
   const [periodMode, setPeriodMode] = useState('fy26_27'); // 'fy26_27' | 'fy25_26' | 'all_from_jun25'
-  const [cphMode, setCphMode] = useState('blended'); // 'blended' | 'direct'
+  const [cphMode, setCphMode] = useState('blended'); // 'blended' | 'direct' | 'team'
   const [showToolsModal, setShowToolsModal] = useState(false);
 
   const activeCostStore = useMemo(() => {
@@ -2029,7 +2029,12 @@ function CostAndRoiAnalyticsSection({
 
       const totalBlendedCost = teamPayrollCost + toolsCost + variableCost;
       const directCostExclPayroll = toolsCost + variableCost;
-      const activeTotalCost = cphMode === 'blended' ? totalBlendedCost : directCostExclPayroll;
+      const activeTotalCost =
+        cphMode === 'blended'
+          ? totalBlendedCost
+          : cphMode === 'direct'
+          ? directCostExclPayroll
+          : teamPayrollCost;
       const activeCph = joined > 0 ? Math.round(activeTotalCost / joined) : 0;
 
       const weightedMonthlyRoiVal = Number(m.weightedMonthlyRoiVal || 0);
@@ -2125,13 +2130,26 @@ function CostAndRoiAnalyticsSection({
     const ytdCph = totalJoined > 0 ? Math.round(sumActiveCost / totalJoined) : 0;
 
     const internalSourcedPool = internalJoined + busReferenceJoined;
-    const internalFixedPoolCost = cphMode === 'blended' ? sumPayroll + sumTools : sumTools;
+    const internalFixedPoolCost =
+      cphMode === 'blended'
+        ? sumPayroll + sumTools
+        : cphMode === 'direct'
+        ? sumTools
+        : sumPayroll;
     const internalCph =
       internalSourcedPool > 0 ? Math.round(internalFixedPoolCost / internalSourcedPool) : 0;
     const referralCph =
-      empReferralJoined > 0 ? Math.round(sumEmpRefCost / empReferralJoined) : 0;
+      cphMode === 'team'
+        ? 0
+        : empReferralJoined > 0
+        ? Math.round(sumEmpRefCost / empReferralJoined)
+        : 0;
     const externalCph =
-      externalJoined > 0 ? Math.round(sumExtAgencyCost / externalJoined) : 0;
+      cphMode === 'team'
+        ? 0
+        : externalJoined > 0
+        ? Math.round(sumExtAgencyCost / externalJoined)
+        : 0;
 
     return {
       totalJoined,
@@ -2173,6 +2191,27 @@ function CostAndRoiAnalyticsSection({
   const chartData = activeChartMonths.length > 0 ? activeChartMonths : monthSeries.slice(0, 8);
   const maxRoi = Math.max(roiTarget * 1.35, ...chartData.map((d) => d.teamRoi || 0), 20);
   const maxCph = Math.max(...chartData.map((d) => d.activeCph || 0), 50000);
+
+  const cphModeTitle =
+    cphMode === 'blended'
+      ? 'Blended CPH'
+      : cphMode === 'direct'
+      ? 'Direct CPH'
+      : 'Team CPH';
+
+  const activeCostLabel =
+    cphMode === 'blended'
+      ? 'Total Blended TA Cost'
+      : cphMode === 'direct'
+      ? 'Total Direct Hiring Cost'
+      : 'Total Team Payroll Cost';
+
+  const activeCphRowLabel =
+    cphMode === 'blended'
+      ? 'Cost Per Hire (Blended ₹)'
+      : cphMode === 'direct'
+      ? 'Cost Per Hire (Direct ₹)'
+      : 'Cost Per Hire (Team Only ₹)';
 
   return (
     <section
@@ -2227,6 +2266,7 @@ function CostAndRoiAnalyticsSection({
             {[
               { id: 'blended', label: 'Blended CPH (Incl. Payroll)' },
               { id: 'direct', label: 'Direct CPH (Tools + ER + Ext)' },
+              { id: 'team', label: 'Team Cost Only' },
             ].map((mode) => (
               <button
                 key={mode.id}
@@ -2365,7 +2405,7 @@ function CostAndRoiAnalyticsSection({
           }}
         >
           <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
-            {ytdLabel} Team ROI
+            {ytdLabel} {cphMode === 'team' ? 'Team Cost ROI' : 'Team ROI'}
           </div>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', marginTop: '6px' }}>
             <span
@@ -2395,7 +2435,7 @@ function CostAndRoiAnalyticsSection({
             </span>
           </div>
           <div style={{ fontSize: '12px', color: mutedColor, marginTop: '6px' }}>
-            Value Gen: <strong>{formatInrShort(summary.sumWeightedRoiVal)}</strong> vs Payroll:{' '}
+            Weighted Value Gen: <strong>{formatInrShort(summary.sumWeightedRoiVal)}</strong> vs Payroll:{' '}
             <strong>{formatInrShort(summary.sumPayroll)}</strong>
           </div>
         </div>
@@ -2409,7 +2449,7 @@ function CostAndRoiAnalyticsSection({
           }}
         >
           <div style={{ fontSize: '11.5px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
-            {ytdLabel} {cphMode === 'blended' ? 'Blended CPH' : 'Direct CPH'}
+            {ytdLabel} {cphModeTitle}
           </div>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', marginTop: '6px' }}>
             <span
@@ -2427,7 +2467,8 @@ function CostAndRoiAnalyticsSection({
             </span>
           </div>
           <div style={{ fontSize: '12px', color: mutedColor, marginTop: '6px' }}>
-            Total Spend: <strong>{formatInrShort(summary.sumActiveCost)}</strong> ({fmt(summary.totalFulltime)} FT ·{' '}
+            {cphMode === 'team' ? 'Team Payroll:' : 'Total Spend:'}{' '}
+            <strong>{formatInrShort(summary.sumActiveCost)}</strong> ({fmt(summary.totalFulltime)} FT ·{' '}
             {fmt(summary.totalIntern)} Intern)
           </div>
         </div>
@@ -2453,13 +2494,13 @@ function CostAndRoiAnalyticsSection({
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span style={{ color: mutedColor }}>Employee Ref. ({summary.empReferralJoined}):</span>
               <strong style={{ color: '#eab308', fontVariantNumeric: 'tabular-nums' }}>
-                {formatInrShort(summary.referralCph)}/hire
+                {cphMode === 'team' ? '—' : `${formatInrShort(summary.referralCph)}/hire`}
               </strong>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span style={{ color: mutedColor }}>External Agency ({summary.externalJoined}):</span>
               <strong style={{ color: '#f87171', fontVariantNumeric: 'tabular-nums' }}>
-                {formatInrShort(summary.externalCph)}/hire
+                {cphMode === 'team' ? '—' : `${formatInrShort(summary.externalCph)}/hire`}
               </strong>
             </div>
           </div>
@@ -2823,7 +2864,7 @@ function CostAndRoiAnalyticsSection({
                 },
                 {
                   key: 'activeTotalCost',
-                  label: cphMode === 'blended' ? 'Total Blended TA Cost' : 'Total Direct Hiring Cost',
+                  label: activeCostLabel,
                   accent: '#38bdf8',
                   isBold: true,
                   format: (v) => (v === 0 ? '—' : formatInrShort(v)),
@@ -2831,7 +2872,7 @@ function CostAndRoiAnalyticsSection({
                 },
                 {
                   key: 'activeCph',
-                  label: cphMode === 'blended' ? 'Cost Per Hire (Blended ₹)' : 'Cost Per Hire (Direct ₹)',
+                  label: activeCphRowLabel,
                   accent: '#38bdf8',
                   isBadge: true,
                   format: (v) => (v === 0 ? '—' : formatInrShort(v)),
