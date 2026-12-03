@@ -1969,6 +1969,15 @@ function RecruitmentFunnelAndBifurcationSection({
 }
 /* ---------- Cost Analysis: MoM Team ROI & Cost Per Hire (CPH) Section ---------- */
 
+const CHANNEL_CTC_LIST = [
+  { key: 'Internal', label: 'Channel CTC: Internal (Monthly)', accent: '#38bdf8' },
+  { key: 'Campus', label: 'Channel CTC: Campus (Monthly)', accent: '#60a5fa' },
+  { key: 'Careers Page', label: 'Channel CTC: Careers Page (Monthly)', accent: '#818cf8' },
+  { key: 'Employee Referrals', label: 'Channel CTC: Employee Referrals (Monthly)', accent: '#eab308' },
+  { key: 'Business Reference', label: 'Channel CTC: Business Reference (Monthly)', accent: '#f59e0b' },
+  { key: 'External', label: 'Channel CTC: External (Monthly)', accent: '#f87171' },
+];
+
 function CostAndRoiAnalyticsSection({
   costAnalytics,
   costAnalyticsOverall,
@@ -1978,6 +1987,7 @@ function CostAndRoiAnalyticsSection({
   const [periodMode, setPeriodMode] = useState('fy26_27'); // 'fy26_27' | 'fy25_26' | 'all_from_jun25'
   const [cphMode, setCphMode] = useState('blended'); // 'blended' | 'direct' | 'team'
   const [showToolsModal, setShowToolsModal] = useState(false);
+  const [showChannelCtc, setShowChannelCtc] = useState(false);
 
   const activeCostStore = useMemo(() => {
     if (unitKey === 'overall' && selectedBu === 'all') {
@@ -2046,6 +2056,12 @@ function CostAndRoiAnalyticsSection({
       const agencyCostSaved = Number(m.agencyCostSaved || 0);
       const totalAnnualCtcHired = Number(m.totalAnnualCtcHired || 0);
 
+      const rawChCtc = m.channelMonthlyCtc || {};
+      const channelMonthlyCtc = {};
+      CHANNEL_CTC_LIST.forEach((ch) => {
+        channelMonthlyCtc[ch.key] = joined > 0 ? Number(rawChCtc[ch.key] || 0) : 0;
+      });
+
       return {
         month: ym,
         label: formatYearMonth(ym),
@@ -2069,6 +2085,7 @@ function CostAndRoiAnalyticsSection({
         teamRoi,
         agencyCostSaved,
         totalAnnualCtcHired,
+        channelMonthlyCtc,
       };
     });
   }, [displayedMonths, activeMonthlyMap, cphMode]);
@@ -2094,6 +2111,11 @@ function CostAndRoiAnalyticsSection({
     let activeRoiMonths = 0;
     let sumMonthlyRois = 0;
 
+    const channelMonthlyCtcTotals = {};
+    CHANNEL_CTC_LIST.forEach((ch) => {
+      channelMonthlyCtcTotals[ch.key] = 0;
+    });
+
     monthSeries.forEach((m) => {
       if (m.joined > 0) {
         totalJoined += m.joined;
@@ -2112,6 +2134,10 @@ function CostAndRoiAnalyticsSection({
         sumWeightedRoiVal += m.weightedMonthlyRoiVal;
         sumAgencySaved += m.agencyCostSaved;
         sumAnnualCtc += m.totalAnnualCtcHired;
+
+        CHANNEL_CTC_LIST.forEach((ch) => {
+          channelMonthlyCtcTotals[ch.key] += Number(m.channelMonthlyCtc?.[ch.key] || 0);
+        });
 
         if (m.teamRoi > 0) {
           activeRoiMonths++;
@@ -2172,6 +2198,7 @@ function CostAndRoiAnalyticsSection({
       internalCph,
       referralCph,
       externalCph,
+      channelMonthlyCtcTotals,
     };
   }, [monthSeries, cphMode]);
 
@@ -2212,6 +2239,146 @@ function CostAndRoiAnalyticsSection({
       : cphMode === 'direct'
       ? 'Cost Per Hire (Direct ₹)'
       : 'Cost Per Hire (Team Only ₹)';
+
+  const postJoinRows = [
+    {
+      key: 'teamPayrollCost',
+      label: 'TA Team Payroll (Allocated)',
+      accent: '#64748b',
+      format: (v) => (v === 0 ? '—' : formatInrShort(v)),
+      ytdVal: summary.sumPayroll,
+    },
+    {
+      key: 'toolsCost',
+      label: 'TA Tools Subscription (Monthly)',
+      accent: '#a78bfa',
+      format: (v) => (v === 0 ? '—' : formatInrShort(v)),
+      ytdVal: summary.sumTools,
+    },
+    {
+      key: 'empReferralCost',
+      label: 'Employee Referral Payouts (Col R)',
+      accent: '#eab308',
+      format: (v) => (v === 0 ? '—' : formatInrShort(v)),
+      ytdVal: summary.sumEmpRefCost,
+    },
+    {
+      key: 'externalAgencyCost',
+      label: 'External Agency Fees (8.33% Col R)',
+      accent: '#f87171',
+      format: (v) => (v === 0 ? '—' : formatInrShort(v)),
+      ytdVal: summary.sumExtAgencyCost,
+    },
+    {
+      key: 'activeTotalCost',
+      label: activeCostLabel,
+      accent: '#38bdf8',
+      isBold: true,
+      format: (v) => (v === 0 ? '—' : formatInrShort(v)),
+      ytdVal: summary.sumActiveCost,
+    },
+    {
+      key: 'activeCph',
+      label: activeCphRowLabel,
+      accent: '#38bdf8',
+      isBadge: true,
+      format: (v) => (v === 0 ? '—' : formatInrShort(v)),
+      ytdVal: summary.ytdCph,
+    },
+    {
+      key: 'teamRoi',
+      label: 'Monthly Team ROI (x)',
+      accent: '#10b981',
+      isBadge: true,
+      format: (v) => (v === 0 ? '—' : `${v.toFixed(1)}x`),
+      ytdVal: summary.avgTeamRoi,
+    },
+    {
+      key: 'agencyCostSaved',
+      label: 'Est. Agency Fee Saved (Internal)',
+      accent: '#34d399',
+      format: (v) => (v === 0 ? '—' : formatInrShort(v)),
+      ytdVal: summary.sumAgencySaved,
+    },
+  ];
+
+  const renderMetricRow = (row, monthValueFn) => (
+    <tr key={row.key}>
+      <td
+        style={{
+          position: 'sticky',
+          left: 0,
+          zIndex: 1,
+          background: stickyBg,
+          padding: row.isSubRow ? '8px 14px 8px 28px' : '9px 14px 9px 18px',
+          fontWeight: row.isBold || row.isBadge ? 700 : 500,
+          fontSize: row.isSubRow ? '12px' : '12.5px',
+          color: row.isBold || row.isBadge ? textColor : mutedColor,
+          borderBottom: rowBorder,
+          boxShadow: `inset 3px 0 0 ${row.accent}`,
+          whiteSpace: 'nowrap',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <span>{row.label}</span>
+          {row.expandable && (
+            <button
+              type="button"
+              onClick={() => setShowChannelCtc((prev) => !prev)}
+              style={{
+                padding: '2px 7px',
+                borderRadius: '5px',
+                border: '1px solid rgba(56, 189, 248, 0.4)',
+                background: showChannelCtc ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255, 255, 255, 0.05)',
+                color: '#38bdf8',
+                fontSize: '10.5px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                lineHeight: 1.3,
+              }}
+            >
+              {showChannelCtc ? '− Channel CTC/mo' : '+ Channel CTC/mo'}
+            </button>
+          )}
+        </div>
+      </td>
+      {monthSeries.map((m) => {
+        const rawVal = monthValueFn(m);
+        return (
+          <td
+            key={m.month}
+            style={{
+              textAlign: 'right',
+              padding: row.isSubRow ? '8px 12px' : '9px 12px',
+              borderBottom: rowBorder,
+              fontVariantNumeric: 'tabular-nums',
+              fontWeight: row.isBold || row.isBadge ? 700 : 500,
+              fontSize: row.isSubRow ? '12px' : '12.5px',
+              color: rawVal === 0 ? mutedColor : row.isBadge ? row.accent : textColor,
+              opacity: rawVal === 0 ? 0.35 : 1,
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {row.format(rawVal)}
+          </td>
+        );
+      })}
+      <td
+        style={{
+          textAlign: 'right',
+          padding: row.isSubRow ? '8px 18px' : '9px 18px',
+          borderBottom: rowBorder,
+          fontVariantNumeric: 'tabular-nums',
+          fontWeight: 800,
+          fontSize: row.isSubRow ? '12px' : '12.5px',
+          color: row.accent,
+          whiteSpace: 'nowrap',
+        }}
+      >
+        {row.format(row.ytdVal)}
+      </td>
+    </tr>
+  );
 
   return (
     <section
@@ -2766,7 +2933,7 @@ function CostAndRoiAnalyticsSection({
           <table
             style={{
               width: '100%',
-              minWidth: `${260 + displayedMonths.length * 86}px`,
+              minWidth: `${290 + displayedMonths.length * 86}px`,
               borderCollapse: 'collapse',
               fontSize: '12.5px',
             }}
@@ -2781,7 +2948,7 @@ function CostAndRoiAnalyticsSection({
                     left: 0,
                     zIndex: 3,
                     background: '#162033',
-                    minWidth: '225px',
+                    minWidth: '255px',
                     fontSize: '11px',
                     textTransform: 'uppercase',
                     letterSpacing: '0.05em',
@@ -2826,135 +2993,41 @@ function CostAndRoiAnalyticsSection({
               </tr>
             </thead>
             <tbody>
-              {[
+              {renderMetricRow(
                 {
                   key: 'joined',
-                  label: 'Total Joinings (FT + Intern)',
+                  label: 'Total Joinings',
                   accent: '#38bdf8',
+                  expandable: true,
                   format: (v) => (v === 0 ? '—' : fmt(v)),
                   ytdVal: summary.totalJoined,
                 },
-                {
-                  key: 'teamPayrollCost',
-                  label: 'TA Team Payroll (Allocated)',
-                  accent: '#64748b',
-                  format: (v) => (v === 0 ? '—' : formatInrShort(v)),
-                  ytdVal: summary.sumPayroll,
-                },
-                {
-                  key: 'toolsCost',
-                  label: 'TA Tools Subscription (Monthly)',
-                  accent: '#a78bfa',
-                  format: (v) => (v === 0 ? '—' : formatInrShort(v)),
-                  ytdVal: summary.sumTools,
-                },
-                {
-                  key: 'empReferralCost',
-                  label: 'Employee Referral Payouts (Col R)',
-                  accent: '#eab308',
-                  format: (v) => (v === 0 ? '—' : formatInrShort(v)),
-                  ytdVal: summary.sumEmpRefCost,
-                },
-                {
-                  key: 'externalAgencyCost',
-                  label: 'External Agency Fees (8.33% Col R)',
-                  accent: '#f87171',
-                  format: (v) => (v === 0 ? '—' : formatInrShort(v)),
-                  ytdVal: summary.sumExtAgencyCost,
-                },
-                {
-                  key: 'activeTotalCost',
-                  label: activeCostLabel,
-                  accent: '#38bdf8',
-                  isBold: true,
-                  format: (v) => (v === 0 ? '—' : formatInrShort(v)),
-                  ytdVal: summary.sumActiveCost,
-                },
-                {
-                  key: 'activeCph',
-                  label: activeCphRowLabel,
-                  accent: '#38bdf8',
-                  isBadge: true,
-                  format: (v) => (v === 0 ? '—' : formatInrShort(v)),
-                  ytdVal: summary.ytdCph,
-                },
-                {
-                  key: 'teamRoi',
-                  label: 'Monthly Team ROI (x)',
-                  accent: '#10b981',
-                  isBadge: true,
-                  format: (v) => (v === 0 ? '—' : `${v.toFixed(1)}x`),
-                  ytdVal: summary.avgTeamRoi,
-                },
-                {
-                  key: 'agencyCostSaved',
-                  label: 'Est. Agency Fee Saved (Internal)',
-                  accent: '#34d399',
-                  format: (v) => (v === 0 ? '—' : formatInrShort(v)),
-                  ytdVal: summary.sumAgencySaved,
-                },
-              ].map((row) => (
-                <tr key={row.key}>
-                  <td
-                    style={{
-                      position: 'sticky',
-                      left: 0,
-                      zIndex: 1,
-                      background: stickyBg,
-                      padding: '9px 14px 9px 18px',
-                      fontWeight: row.isBold || row.isBadge ? 700 : 500,
-                      color: row.isBold || row.isBadge ? textColor : mutedColor,
-                      borderBottom: rowBorder,
-                      boxShadow: `inset 3px 0 0 ${row.accent}`,
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {row.label}
-                  </td>
-                  {monthSeries.map((m) => {
-                    const rawVal = m[row.key] || 0;
-                    return (
-                      <td
-                        key={m.month}
-                        style={{
-                          textAlign: 'right',
-                          padding: '9px 12px',
-                          borderBottom: rowBorder,
-                          fontVariantNumeric: 'tabular-nums',
-                          fontWeight: row.isBold || row.isBadge ? 700 : 500,
-                          color: rawVal === 0 ? mutedColor : row.isBadge ? row.accent : textColor,
-                          opacity: rawVal === 0 ? 0.35 : 1,
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {row.format(rawVal)}
-                      </td>
-                    );
-                  })}
-                  <td
-                    style={{
-                      textAlign: 'right',
-                      padding: '9px 18px',
-                      borderBottom: rowBorder,
-                      fontVariantNumeric: 'tabular-nums',
-                      fontWeight: 800,
-                      color: row.accent,
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {row.format(row.ytdVal)}
-                  </td>
-                </tr>
-              ))}
+                (m) => m.joined || 0
+              )}
+
+              {showChannelCtc &&
+                CHANNEL_CTC_LIST.map((ch) =>
+                  renderMetricRow(
+                    {
+                      key: `ch-ctc-${ch.key}`,
+                      label: ch.label,
+                      accent: ch.accent,
+                      isSubRow: true,
+                      format: (v) => (v === 0 ? '—' : formatInrShort(v)),
+                      ytdVal: summary.channelMonthlyCtcTotals[ch.key] || 0,
+                    },
+                    (m) => m.channelMonthlyCtc?.[ch.key] || 0
+                  )
+                )}
+
+              {postJoinRows.map((row) => renderMetricRow(row, (m) => m[row.key] || 0))}
             </tbody>
           </table>
         </div>
       </div>
     </section>
   );
-}
-
-/* ---------- Channel Analysis Section ---------- */
+}/* ---------- Channel Analysis Section ---------- */
 
 function ChannelAnalysisSection({ 
   channelBreakdown = {}, channelBreakdownByBu = {}, 
