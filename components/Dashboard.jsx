@@ -8789,16 +8789,17 @@ export default function Dashboard({ unitKey = 'overall' }) {
               letter-spacing: -0.02em;
             }
             .wrap, .top-inner {
-              max-width: 1460px !important;
-              padding-left: 28px !important;
-              padding-right: 28px !important;
+             max-width: 100% !important;
+             width: 100% !important;
+             padding-left: 20px !important;
+             padding-right: 20px !important;
             }
-            @media (max-width: 768px) {
-              .wrap, .top-inner {
-                padding-left: 14px !important;
-                padding-right: 14px !important;
-              }
-            }
+           @media (max-width: 768px) {
+          .wrap, .top-inner {
+            padding-left: 12px !important;
+            padding-right: 12px !important;
+  }
+}
 
             /* Unified Option 6 Panel & Section Header Polish (Applies to ALL Sections) */
             .panel,
@@ -9051,28 +9052,25 @@ export default function Dashboard({ unitKey = 'overall' }) {
               cursor: pointer;
             }
 
-            /* Single-Row Scrollable Business Unit Pills */
-            .opt6-bu-nav {
-              display: flex;
-              align-items: center;
-              gap: 7px;
-              overflow-x: auto;
-              padding-bottom: 4px;
-              margin-bottom: 14px;
-              scrollbar-width: thin;
-            }
-            .chip {
-              background-color: rgba(255, 255, 255, 0.045) !important;
-              border: 1px solid var(--opt6-border) !important;
-              color: #cbd5e1 !important;
-              font-size: 12.5px !important;
-              font-weight: 600 !important;
-              padding: 6px 12px !important;
-              border-radius: 999px !important;
-              white-space: nowrap !important;
-              flex-shrink: 0;
-              transition: all 0.14s ease;
-            }
+            /* Wrapped Business Unit Pills (No Scrollbar or Clipping) */
+.opt6-bu-nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.chip {
+  background-color: rgba(255, 255, 255, 0.045) !important;
+  border: 1px solid var(--opt6-border) !important;
+  color: #cbd5e1 !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  padding: 5px 11px !important;
+  border-radius: 999px !important;
+  white-space: nowrap !important;
+  transition: all 0.14s ease;
+}
             .chip:hover {
               border-color: var(--opt6-border-strong) !important;
               color: #ffffff !important;
@@ -9169,22 +9167,16 @@ export default function Dashboard({ unitKey = 'overall' }) {
             }
 
             /* Unified Sleek Tables Across All Sections */
-            table.bu-table,
-            table.jobs {
-              background-color: #0d1424 !important;
-              color: #f1f5f9 !important;
-              border-collapse: collapse;
-            }
-            table.bu-table thead th,
-            table.jobs thead th {
-              background: rgba(30, 41, 59, 0.78) !important;
-              color: #94a3b8 !important;
-              font-size: 11px !important;
-              font-weight: 700 !important;
-              text-transform: uppercase;
-              letter-spacing: 0.05em;
-              border-bottom: 1px solid var(--opt6-border) !important;
-            }
+
+table.bu-table {
+  width: 100% !important;
+}
+table.bu-table,
+table.jobs {
+  background-color: #0d1424 !important;
+  color: #f1f5f9 !important;
+  border-collapse: collapse;
+}
             table.bu-table td,
             table.jobs td {
               border-bottom-color: rgba(148, 163, 184, 0.08) !important;
