@@ -412,17 +412,135 @@ function AccessGate({ children }) {
   return children({ currentUser, onSignOut: () => { localStorage.removeItem('ta_dashboard_user'); setCurrentUser(null); } });
 }
 
-/* ---------- Total Positions Breakdown Modal (Ad-Hoc, Monthly Approved, Last Month C/F) ---------- */
+/* ---------- Total Positions Breakdown Modal (Ad-Hoc, Monthly Approved, Last Month C/F + Overall / Replacement / New Roles) ---------- */
 
-function TotalPositionsModal({ open, onClose, scopeBUs = [], kpi = {}, selectedBu, unitTitle }) {
+function TotalPositionsModal({
+  open,
+  onClose,
+  scopeBUs = [],
+  allJobs = [],
+  kpi = {},
+  selectedBu,
+  selectedHm = 'all',
+  unitTitle,
+}) {
+  const [roleFilter, setRoleFilter] = useState('overall'); // 'overall' | 'replacement' | 'new'
+
+  useEffect(() => {
+    if (!open) setRoleFilter('overall');
+  }, [open]);
+
+  const isReplacementJob = (j) =>
+    Boolean(j.isReplacement) ||
+    Number(j.replacement) > 0 ||
+    norm(j.category).includes('replace');
+
+  const scopedJobs = useMemo(() => {
+    return (allJobs || []).filter((j) => {
+      if (selectedBu !== 'all' && j.businessUnit !== selectedBu) return false;
+      if (selectedHm !== 'all') {
+        if (j.isManualForm) return false;
+        if (norm(j.hiringManager) !== norm(selectedHm)) return false;
+      }
+      return true;
+    });
+  }, [allJobs, selectedBu, selectedHm]);
+
+  const roleCounts = useMemo(() => {
+    let replacement = 0;
+    let newRoles = 0;
+    scopedJobs.forEach((j) => {
+      const t = Number(j.total) || 0;
+      if (isReplacementJob(j)) replacement += t;
+      else newRoles += t;
+    });
+    return {
+      overall: kpi.total || replacement + newRoles,
+      replacement,
+      newRoles,
+    };
+  }, [scopedJobs, kpi.total]);
+
+  const { rows, totals } = useMemo(() => {
+    if (roleFilter === 'overall') {
+      const mapped = scopeBUs.map((b) => ({
+        key: `${b.unitKey || 'u'}-${b.label}`,
+        label: b.label,
+        total: b.manpower?.total || 0,
+        adHoc: b.manpower?.adHoc || 0,
+        monthlyApproved: b.manpower?.monthlyApproved || 0,
+        lastMonthCf: b.manpower?.lastMonthCf || 0,
+      }));
+      return {
+        rows: mapped,
+        totals: {
+          total: kpi.total || 0,
+          adHoc: kpi.adHoc || 0,
+          monthlyApproved: kpi.monthlyApproved || 0,
+          lastMonthCf: kpi.lastMonthCf || 0,
+        },
+      };
+    }
+
+    const byBu = {};
+    scopedJobs.forEach((j) => {
+      const isRep = isReplacementJob(j);
+      if (roleFilter === 'replacement' && !isRep) return;
+      if (roleFilter === 'new' && isRep) return;
+
+      const label = j.businessUnit;
+      if (!byBu[label]) {
+        byBu[label] = { total: 0, adHoc: 0, monthlyApproved: 0, lastMonthCf: 0 };
+      }
+      byBu[label].total += Number(j.total) || 0;
+      byBu[label].adHoc += Number(j.adHoc) || 0;
+      byBu[label].monthlyApproved += Number(j.monthlyApproved) || 0;
+      byBu[label].lastMonthCf += Number(j.lastMonthCf) || 0;
+    });
+
+    const mapped = scopeBUs.map((b) => {
+      const hit = byBu[b.label] || { total: 0, adHoc: 0, monthlyApproved: 0, lastMonthCf: 0 };
+      return {
+        key: `${b.unitKey || 'u'}-${b.label}`,
+        label: b.label,
+        ...hit,
+      };
+    });
+
+    const sum = mapped.reduce(
+      (acc, r) => ({
+        total: acc.total + r.total,
+        adHoc: acc.adHoc + r.adHoc,
+        monthlyApproved: acc.monthlyApproved + r.monthlyApproved,
+        lastMonthCf: acc.lastMonthCf + r.lastMonthCf,
+      }),
+      { total: 0, adHoc: 0, monthlyApproved: 0, lastMonthCf: 0 }
+    );
+
+    return { rows: mapped, totals: sum };
+  }, [roleFilter, scopeBUs, scopedJobs, kpi]);
+
   if (!open) return null;
 
-  const totalPos = kpi.total || 0;
-  const adHoc = kpi.adHoc || 0;
-  const monthlyApproved = kpi.monthlyApproved || 0;
-  const lastMonthCf = kpi.lastMonthCf || 0;
+  const totalPos = totals.total || 0;
+  const adHoc = totals.adHoc || 0;
+  const monthlyApproved = totals.monthlyApproved || 0;
+  const lastMonthCf = totals.lastMonthCf || 0;
 
   const pct = (val) => (totalPos > 0 ? Math.round((val / totalPos) * 1000) / 10 : 0);
+
+  const roleFilterOptions = [
+    { key: 'overall', label: 'Overall', count: roleCounts.overall, activeBg: '#0284c7', activeBorder: '#38bdf8' },
+    { key: 'replacement', label: 'Replacement', count: roleCounts.replacement, activeBg: '#b45309', activeBorder: '#f59e0b' },
+    { key: 'new', label: 'New Roles', count: roleCounts.newRoles, activeBg: '#059669', activeBorder: '#10b981' },
+  ];
+
+  const activeFilterLabel =
+    roleFilter === 'replacement'
+      ? 'Replacement Roles'
+      : roleFilter === 'new'
+      ? 'New Roles'
+      : 'Total Positions';
 
   const splitCards = [
     {
@@ -498,7 +616,7 @@ function TotalPositionsModal({ open, onClose, scopeBUs = [], kpi = {}, selectedB
               Total Positions Split · {selectedBu === 'all' ? 'All Business Units' : selectedBu}
             </div>
             <h3 style={{ margin: '4px 0 0', fontSize: '20px' }}>
-              {unitTitle} — {fmt(totalPos)} Total Positions
+              {unitTitle} — {fmt(totalPos)} {activeFilterLabel}
             </h3>
           </div>
           <button
@@ -521,6 +639,61 @@ function TotalPositionsModal({ open, onClose, scopeBUs = [], kpi = {}, selectedB
         </div>
 
         <div style={{ padding: '20px 22px', overflowY: 'auto', flex: 1 }}>
+          {/* Overall / Replacement / New Roles Filter Buttons */}
+          <div
+            role="tablist"
+            aria-label="Filter positions by role type"
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '10px',
+              marginBottom: '18px',
+            }}
+          >
+            {roleFilterOptions.map((opt) => {
+              const isActive = roleFilter === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  onClick={() => setRoleFilter(opt.key)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '8px 14px',
+                    borderRadius: '9px',
+                    border: isActive
+                      ? `1.5px solid ${opt.activeBorder}`
+                      : '1px solid rgba(148, 163, 184, 0.28)',
+                    background: isActive ? opt.activeBg : 'rgba(255, 255, 255, 0.04)',
+                    color: isActive ? '#ffffff' : '#cbd5e1',
+                    fontSize: '13px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
+                  }}
+                >
+                  <span>{opt.label}</span>
+                  <span
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 800,
+                      padding: '1px 8px',
+                      borderRadius: '999px',
+                      background: isActive ? 'rgba(0, 0, 0, 0.28)' : 'rgba(255, 255, 255, 0.09)',
+                      color: '#ffffff',
+                    }}
+                  >
+                    {fmt(opt.count)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
           <div
             style={{
               display: 'grid',
@@ -568,13 +741,13 @@ function TotalPositionsModal({ open, onClose, scopeBUs = [], kpi = {}, selectedB
                 </tr>
               </thead>
               <tbody>
-                {scopeBUs.map((b) => (
-                  <tr key={`${b.unitKey || 'u'}-${b.label}`}>
-                    <td style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{b.label}</td>
-                    <td className="n" style={{ fontWeight: 700 }}>{fmt(b.manpower?.total)}</td>
-                    <td className="n" style={{ color: '#38bdf8', fontWeight: 600 }}>{fmt(b.manpower?.adHoc)}</td>
-                    <td className="n" style={{ color: '#10b981', fontWeight: 600 }}>{fmt(b.manpower?.monthlyApproved)}</td>
-                    <td className="n" style={{ color: '#eab308', fontWeight: 600 }}>{fmt(b.manpower?.lastMonthCf)}</td>
+                {rows.map((r) => (
+                  <tr key={r.key}>
+                    <td style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.label}</td>
+                    <td className="n" style={{ fontWeight: 700 }}>{fmt(r.total)}</td>
+                    <td className="n" style={{ color: '#38bdf8', fontWeight: 600 }}>{fmt(r.adHoc)}</td>
+                    <td className="n" style={{ color: '#10b981', fontWeight: 600 }}>{fmt(r.monthlyApproved)}</td>
+                    <td className="n" style={{ color: '#eab308', fontWeight: 600 }}>{fmt(r.lastMonthCf)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -7474,12 +7647,14 @@ table.bu-table,
             )}
           </main>
 
-          <TotalPositionsModal
+         <TotalPositionsModal
             open={showPositionsSplitModal}
             onClose={() => setShowPositionsSplitModal(false)}
-            scopeBUs={scopeBUs}
+            scopeBUs={filteredScopeBUs}
+            allJobs={data ? data.jobs : []}
             kpi={kpi}
             selectedBu={bu}
+            selectedHm={selectedHm}
             unitTitle={currentMeta.title}
           />
 
