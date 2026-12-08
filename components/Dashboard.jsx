@@ -412,7 +412,7 @@ function AccessGate({ children }) {
   return children({ currentUser, onSignOut: () => { localStorage.removeItem('ta_dashboard_user'); setCurrentUser(null); } });
 }
 
-/* ---------- Total Positions Breakdown Modal (Ad-Hoc, Monthly Approved, Last Month C/F + Overall / Replacement / New Roles) ---------- */
+/* ---------- Total Positions Breakdown Modal (Overall / Replacement / New Roles + Clickable Pills -> Job List) ---------- */
 
 function TotalPositionsModal({
   open,
@@ -425,9 +425,13 @@ function TotalPositionsModal({
   unitTitle,
 }) {
   const [roleFilter, setRoleFilter] = useState('overall'); // 'overall' | 'replacement' | 'new'
+  const [drillFilter, setDrillFilter] = useState(null); // { splitType: 'all'|'adHoc'|'monthlyApproved'|'lastMonthCf', buLabel: 'all'|string }
 
   useEffect(() => {
-    if (!open) setRoleFilter('overall');
+    if (!open) {
+      setRoleFilter('overall');
+      setDrillFilter(null);
+    }
   }, [open]);
 
   const isReplacementJob = (j) =>
@@ -520,6 +524,29 @@ function TotalPositionsModal({
     return { rows: mapped, totals: sum };
   }, [roleFilter, scopeBUs, scopedJobs, kpi]);
 
+  const drilledJobs = useMemo(() => {
+    if (!drillFilter) return [];
+    const targetBu = drillFilter.buLabel && drillFilter.buLabel !== 'all' ? drillFilter.buLabel : selectedBu;
+
+    return scopedJobs.filter((j) => {
+      const isRep = isReplacementJob(j);
+      if (roleFilter === 'replacement' && !isRep) return false;
+      if (roleFilter === 'new' && isRep) return false;
+      if (targetBu !== 'all' && j.businessUnit !== targetBu) return false;
+
+      if (drillFilter.splitType === 'adHoc') return (Number(j.adHoc) || 0) > 0;
+      if (drillFilter.splitType === 'monthlyApproved') return (Number(j.monthlyApproved) || 0) > 0;
+      if (drillFilter.splitType === 'lastMonthCf') return (Number(j.lastMonthCf) || 0) > 0;
+      return (Number(j.total) || 0) > 0;
+    });
+  }, [drillFilter, scopedJobs, roleFilter, selectedBu]);
+
+  const drilledPosSum = useMemo(() => {
+    if (!drillFilter) return 0;
+    const field = drillFilter.splitType === 'all' ? 'total' : drillFilter.splitType;
+    return drilledJobs.reduce((acc, j) => acc + (Number(j[field]) || 0), 0);
+  }, [drillFilter, drilledJobs]);
+
   if (!open) return null;
 
   const totalPos = totals.total || 0;
@@ -541,6 +568,13 @@ function TotalPositionsModal({
       : roleFilter === 'new'
       ? 'New Roles'
       : 'Total Positions';
+
+  const splitTypeLabels = {
+    all: activeFilterLabel,
+    adHoc: 'Ad-Hoc',
+    monthlyApproved: 'Monthly Approved',
+    lastMonthCf: 'Last Month C/F',
+  };
 
   const splitCards = [
     {
@@ -572,6 +606,37 @@ function TotalPositionsModal({
     },
   ];
 
+  const renderClickNum = (val, color, onClick, labelHint) => {
+    const n = Number(val) || 0;
+    if (n <= 0) return <span style={{ color, opacity: 0.45 }}>0</span>;
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        title={labelHint || 'Click to view jobs'}
+        style={{
+          background:
+            color === '#10b981'
+              ? 'rgba(16, 185, 129, 0.15)'
+              : color === '#eab308'
+              ? 'rgba(234, 179, 8, 0.15)'
+              : color === '#38bdf8'
+              ? 'rgba(56, 189, 248, 0.15)'
+              : 'rgba(248, 250, 252, 0.12)',
+          border: `1px solid ${color}`,
+          borderRadius: '6px',
+          padding: '2px 9px',
+          color,
+          fontWeight: 700,
+          fontSize: '12.5px',
+          cursor: 'pointer',
+        }}
+      >
+        {fmt(n)}
+      </button>
+    );
+  };
+
   return (
     <div
       onClick={onClose}
@@ -594,11 +659,12 @@ function TotalPositionsModal({
           border: '1px solid rgba(255, 255, 255, 0.18)',
           borderRadius: '14px',
           width: '100%',
-          maxWidth: '860px',
+          maxWidth: drillFilter ? '1220px' : '880px',
           maxHeight: '88vh',
           display: 'flex',
           flexDirection: 'column',
           boxShadow: '0 20px 45px rgba(0, 0, 0, 0.65)',
+          transition: 'max-width 0.18s ease',
         }}
       >
         <div
@@ -609,33 +675,62 @@ function TotalPositionsModal({
             justifyContent: 'space-between',
             alignItems: 'center',
             gap: '12px',
+            flexWrap: 'wrap',
           }}
         >
           <div>
             <div style={{ fontSize: '12px', fontWeight: 700, color: '#eab308', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Total Positions Split · {selectedBu === 'all' ? 'All Business Units' : selectedBu}
+              Total Positions Split ·{' '}
+              {drillFilter?.buLabel && drillFilter.buLabel !== 'all'
+                ? drillFilter.buLabel
+                : selectedBu === 'all'
+                ? 'All Business Units'
+                : selectedBu}
             </div>
             <h3 style={{ margin: '4px 0 0', fontSize: '20px' }}>
-              {unitTitle} — {fmt(totalPos)} {activeFilterLabel}
+              {drillFilter
+                ? `${splitTypeLabels[drillFilter.splitType] || 'Positions'} (${roleFilter === 'overall' ? 'Overall' : activeFilterLabel}) — ${fmt(drilledJobs.length)} Jobs (${fmt(drilledPosSum)} Positions)`
+                : `${unitTitle} — ${fmt(totalPos)} ${activeFilterLabel}`}
             </h3>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close modal"
-            style={{
-              background: 'rgba(148, 163, 184, 0.15)',
-              border: '1px solid rgba(148, 163, 184, 0.3)',
-              borderRadius: '8px',
-              color: 'inherit',
-              width: '34px',
-              height: '34px',
-              fontSize: '18px',
-              cursor: 'pointer',
-            }}
-          >
-            &times;
-          </button>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            {drillFilter && (
+              <button
+                type="button"
+                onClick={() => setDrillFilter(null)}
+                style={{
+                  padding: '7px 13px',
+                  borderRadius: '8px',
+                  border: '1px solid rgba(56, 189, 248, 0.5)',
+                  background: 'rgba(56, 189, 248, 0.14)',
+                  color: '#38bdf8',
+                  fontWeight: 700,
+                  fontSize: '12.5px',
+                  cursor: 'pointer',
+                }}
+              >
+                ← Back to BU Summary
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              style={{
+                background: 'rgba(148, 163, 184, 0.15)',
+                border: '1px solid rgba(148, 163, 184, 0.3)',
+                borderRadius: '8px',
+                color: 'inherit',
+                width: '34px',
+                height: '34px',
+                fontSize: '18px',
+                cursor: 'pointer',
+              }}
+            >
+              &times;
+            </button>
+          </div>
         </div>
 
         <div style={{ padding: '20px 22px', overflowY: 'auto', flex: 1 }}>
@@ -694,81 +789,266 @@ function TotalPositionsModal({
             })}
           </div>
 
+          {/* Clickable Split Cards */}
           <div
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
               gap: '14px',
-              marginBottom: '20px',
+              marginBottom: '18px',
             }}
           >
-            {splitCards.map((c) => (
-              <div
-                key={c.key}
-                style={{
-                  padding: '14px 16px',
-                  borderRadius: '10px',
-                  background: c.bg,
-                  border: `1px solid ${c.border}`,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '6px',
-                }}
-              >
-                <span style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: c.color, letterSpacing: '0.03em' }}>
-                  {c.label}
-                </span>
-                <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' }}>
-                  <strong style={{ fontSize: '26px', color: c.color, lineHeight: 1.1 }}>{fmt(c.value)}</strong>
-                  <span style={{ fontSize: '12px', fontWeight: 600, opacity: 0.85 }}>{c.share}% of total</span>
-                </div>
-                <div style={{ width: '100%', height: '6px', background: 'rgba(148, 163, 184, 0.2)', borderRadius: '3px', overflow: 'hidden', marginTop: '4px' }}>
-                  <div style={{ width: `${Math.min(100, c.share)}%`, height: '100%', background: c.color, borderRadius: '3px' }} />
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="table-scroll">
-            <table className="bu-table" style={{ margin: 0, width: '100%', tableLayout: 'fixed', minWidth: '540px' }}>
-              <thead>
-                <tr>
-                  <th style={{ width: '36%' }}>Business Unit</th>
-                  <th className="n" style={{ width: '16%' }}>Total Positions</th>
-                  <th className="n" style={{ width: '16%', color: '#38bdf8' }}>Ad-Hoc</th>
-                  <th className="n" style={{ width: '16%', color: '#10b981' }}>Monthly Approved</th>
-                  <th className="n" style={{ width: '16%', color: '#eab308' }}>Last Month C/F</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.key}>
-                    <td style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.label}</td>
-                    <td className="n" style={{ fontWeight: 700 }}>{fmt(r.total)}</td>
-                    <td className="n" style={{ color: '#38bdf8', fontWeight: 600 }}>{fmt(r.adHoc)}</td>
-                    <td className="n" style={{ color: '#10b981', fontWeight: 600 }}>{fmt(r.monthlyApproved)}</td>
-                    <td className="n" style={{ color: '#eab308', fontWeight: 600 }}>{fmt(r.lastMonthCf)}</td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr
+            {splitCards.map((c) => {
+              const isSelectedCard =
+                drillFilter &&
+                drillFilter.splitType === c.key &&
+                (drillFilter.buLabel === 'all' || !drillFilter.buLabel);
+              return (
+                <div
+                  key={c.key}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    setDrillFilter(
+                      isSelectedCard ? null : { splitType: c.key, buLabel: 'all' }
+                    )
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setDrillFilter(
+                        isSelectedCard ? null : { splitType: c.key, buLabel: 'all' }
+                      );
+                    }
+                  }}
+                  title={`Click to view ${c.label} jobs`}
                   style={{
-                    fontWeight: 800,
-                    background: '#1e293b',
-                    color: '#f8fafc',
-                    borderTop: '2px solid rgba(56, 189, 248, 0.45)',
+                    padding: '14px 16px',
+                    borderRadius: '10px',
+                    background: c.bg,
+                    border: isSelectedCard ? `2px solid ${c.color}` : `1px solid ${c.border}`,
+                    boxShadow: isSelectedCard ? `0 0 0 3px ${c.bg}` : 'none',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '6px',
+                    cursor: 'pointer',
+                    transition: 'all 0.15s ease',
                   }}
                 >
-                  <td style={{ background: 'transparent', color: 'inherit' }}>Total</td>
-                  <td className="n" style={{ background: 'transparent', color: 'inherit' }}>{fmt(totalPos)}</td>
-                  <td className="n" style={{ background: 'transparent', color: '#38bdf8' }}>{fmt(adHoc)}</td>
-                  <td className="n" style={{ background: 'transparent', color: '#10b981' }}>{fmt(monthlyApproved)}</td>
-                  <td className="n" style={{ background: 'transparent', color: '#eab308' }}>{fmt(lastMonthCf)}</td>
-                </tr>
-              </tfoot>
-            </table>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: c.color, letterSpacing: '0.03em' }}>
+                      {c.label}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '10px',
+                        fontWeight: 700,
+                        padding: '1px 7px',
+                        borderRadius: '999px',
+                        background: 'rgba(0,0,0,0.25)',
+                        color: c.color,
+                      }}
+                    >
+                      {isSelectedCard ? 'Showing Jobs' : 'View Jobs →'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' }}>
+                    <strong style={{ fontSize: '26px', color: c.color, lineHeight: 1.1 }}>{fmt(c.value)}</strong>
+                    <span style={{ fontSize: '12px', fontWeight: 600, opacity: 0.85 }}>{c.share}% of total</span>
+                  </div>
+                  <div style={{ width: '100%', height: '6px', background: 'rgba(148, 163, 184, 0.2)', borderRadius: '3px', overflow: 'hidden', marginTop: '4px' }}>
+                    <div style={{ width: `${Math.min(100, c.share)}%`, height: '100%', background: c.color, borderRadius: '3px' }} />
+                  </div>
+                </div>
+              );
+            })}
           </div>
+
+          {!drillFilter ? (
+            <>
+              <p className="muted" style={{ margin: '0 0 10px', fontSize: '12.5px' }}>
+                Click any card above or any number pill below to view the matching jobs directly:
+              </p>
+              <div className="table-scroll">
+                <table className="bu-table" style={{ margin: 0, width: '100%', tableLayout: 'fixed', minWidth: '540px' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ width: '36%' }}>Business Unit</th>
+                      <th className="n" style={{ width: '16%' }}>Total Positions</th>
+                      <th className="n" style={{ width: '16%', color: '#38bdf8' }}>Ad-Hoc</th>
+                      <th className="n" style={{ width: '16%', color: '#10b981' }}>Monthly Approved</th>
+                      <th className="n" style={{ width: '16%', color: '#eab308' }}>Last Month C/F</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((r) => (
+                      <tr key={r.key}>
+                        <td style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.label}</td>
+                        <td className="n" style={{ fontWeight: 700 }}>
+                          {renderClickNum(
+                            r.total,
+                            '#e2e8f0',
+                            () => setDrillFilter({ splitType: 'all', buLabel: r.label }),
+                            `View all ${activeFilterLabel.toLowerCase()} in ${r.label}`
+                          )}
+                        </td>
+                        <td className="n">
+                          {renderClickNum(
+                            r.adHoc,
+                            '#38bdf8',
+                            () => setDrillFilter({ splitType: 'adHoc', buLabel: r.label }),
+                            `View Ad-Hoc jobs in ${r.label}`
+                          )}
+                        </td>
+                        <td className="n">
+                          {renderClickNum(
+                            r.monthlyApproved,
+                            '#10b981',
+                            () => setDrillFilter({ splitType: 'monthlyApproved', buLabel: r.label }),
+                            `View Monthly Approved jobs in ${r.label}`
+                          )}
+                        </td>
+                        <td className="n">
+                          {renderClickNum(
+                            r.lastMonthCf,
+                            '#eab308',
+                            () => setDrillFilter({ splitType: 'lastMonthCf', buLabel: r.label }),
+                            `View Last Month C/F jobs in ${r.label}`
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr
+                      style={{
+                        fontWeight: 800,
+                        background: '#1e293b',
+                        color: '#f8fafc',
+                        borderTop: '2px solid rgba(56, 189, 248, 0.45)',
+                      }}
+                    >
+                      <td style={{ background: 'transparent', color: 'inherit' }}>Total</td>
+                      <td className="n" style={{ background: 'transparent' }}>
+                        {renderClickNum(
+                          totalPos,
+                          '#e2e8f0',
+                          () => setDrillFilter({ splitType: 'all', buLabel: 'all' }),
+                          `View all ${activeFilterLabel.toLowerCase()}`
+                        )}
+                      </td>
+                      <td className="n" style={{ background: 'transparent' }}>
+                        {renderClickNum(
+                          adHoc,
+                          '#38bdf8',
+                          () => setDrillFilter({ splitType: 'adHoc', buLabel: 'all' }),
+                          'View all Ad-Hoc jobs'
+                        )}
+                      </td>
+                      <td className="n" style={{ background: 'transparent' }}>
+                        {renderClickNum(
+                          monthlyApproved,
+                          '#10b981',
+                          () => setDrillFilter({ splitType: 'monthlyApproved', buLabel: 'all' }),
+                          'View all Monthly Approved jobs'
+                        )}
+                      </td>
+                      <td className="n" style={{ background: 'transparent' }}>
+                        {renderClickNum(
+                          lastMonthCf,
+                          '#eab308',
+                          () => setDrillFilter({ splitType: 'lastMonthCf', buLabel: 'all' }),
+                          'View all Last Month C/F jobs'
+                        )}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </>
+          ) : (
+            <div className="table-scroll">
+              {drilledJobs.length === 0 ? (
+                <p className="muted" style={{ textAlign: 'center', padding: '28px 0' }}>
+                  No matching jobs found for this selection.
+                </p>
+              ) : (
+                <table className="jobs" style={{ margin: 0, width: '100%' }}>
+                  <thead>
+                    <tr>
+                      <th>Job ID</th>
+                      <th>Role</th>
+                      <th>Business Unit</th>
+                      <th>Department</th>
+                      <th>Cat.</th>
+                      <th>Status</th>
+                      <th>Job Health</th>
+                      <th className="n">Total</th>
+                      <th className="n" style={{ color: '#38bdf8' }}>Ad-Hoc</th>
+                      <th className="n" style={{ color: '#10b981' }}>Approved</th>
+                      <th className="n" style={{ color: '#eab308' }}>C/F</th>
+                      <th className="n">Yet to Offer</th>
+                      <th className="n">Offered</th>
+                      <th className="n">Joined</th>
+                      <th className="n">Pending</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {drilledJobs.map((j, idx) => {
+                      const isRep = isReplacementJob(j);
+                      return (
+                        <tr
+                          key={`${j.unitKey || 'u'}-${j.jobId}-${idx}`}
+                          style={
+                            isRep
+                              ? {
+                                  background: 'rgba(245, 158, 11, 0.12)',
+                                  boxShadow: 'inset 3px 0 0 #f59e0b',
+                                }
+                              : undefined
+                          }
+                        >
+                          <td className="mono" style={{ fontWeight: 700, color: '#38bdf8', whiteSpace: 'nowrap' }}>
+                            {j.jobId || '—'}
+                            {isRep && (
+                              <span
+                                style={{
+                                  marginLeft: '6px',
+                                  padding: '1px 5px',
+                                  borderRadius: '4px',
+                                  fontSize: '9.5px',
+                                  fontWeight: 700,
+                                  background: 'rgba(245, 158, 11, 0.25)',
+                                  border: '1px solid rgba(245, 158, 11, 0.6)',
+                                  color: '#fde68a',
+                                }}
+                              >
+                                REP
+                              </span>
+                            )}
+                          </td>
+                          <td style={{ fontWeight: 600 }}>{j.role || '—'}</td>
+                          <td>{j.businessUnit || '—'}</td>
+                          <td>{j.department || '—'}</td>
+                          <td>{j.category || '—'}</td>
+                          <td>{j.status && j.status !== '—' ? <StatusBadge status={j.status} /> : '—'}</td>
+                          <td><JobHealthBadge health={j.jobHealth} /></td>
+                          <td className="n" style={{ fontWeight: 700 }}>{fmt(j.total)}</td>
+                          <td className="n" style={{ color: '#38bdf8', fontWeight: 600 }}>{fmt(j.adHoc)}</td>
+                          <td className="n" style={{ color: '#10b981', fontWeight: 600 }}>{fmt(j.monthlyApproved)}</td>
+                          <td className="n" style={{ color: '#eab308', fontWeight: 600 }}>{fmt(j.lastMonthCf)}</td>
+                          <td className="n">{fmt(j.yetToOffer)}</td>
+                          <td className="n">{fmt(j.offered)}</td>
+                          <td className="n">{fmt(j.joined)}</td>
+                          <td className="n strong" style={{ color: '#fde047', fontWeight: 800 }}>{fmt(j.pending)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>
