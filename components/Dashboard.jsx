@@ -7650,7 +7650,7 @@ table.bu-table,
          <TotalPositionsModal
             open={showPositionsSplitModal}
             onClose={() => setShowPositionsSplitModal(false)}
-            scopeBUs={filteredScopeBUs}
+            scopeBUs={scopeBUs}
             allJobs={data ? data.jobs : []}
             kpi={kpi}
             selectedBu={bu}
