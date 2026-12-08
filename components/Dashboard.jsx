@@ -1904,6 +1904,182 @@ function MomLineChart({ series, selectedBu, onSelectPoint }) {
   );
 }
 
+/* ---------- Option 6: Header Conversion Ticker Group (Prev / Curr Quick Toggle + Month Picker) ---------- */
+
+function getPrevYm_(ym) {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return '';
+  const [y, m] = ym.split('-').map(Number);
+  if (m === 1) return `${y - 1}-12`;
+  return `${y}-${String(m - 1).padStart(2, '0')}`;
+}
+
+function shortMonthLabel_(ym) {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return '—';
+  const [y, m] = ym.split('-').map(Number);
+  return `${MONTH_NAMES[(m - 1) % 12]} ’${String(y).slice(-2)}`;
+}
+
+function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFunnel }) {
+  const currCalendarYm = useMemo(() => todayIST().slice(0, 7), []);
+  const prevCompletedYm = useMemo(() => getPrevYm_(currCalendarYm), [currCalendarYm]);
+
+  // Default to last completed month (e.g., Nov '26 vs Oct '26) so early-month partial data doesn't distort rates
+  const [selectedYm, setSelectedYm] = useState(prevCompletedYm);
+
+  const monthlyMap = useMemo(() => {
+    if (!funnelAnalytics) return {};
+    if (selectedBu === 'all') return funnelAnalytics.byMonth || {};
+    return (funnelAnalytics.byBu && funnelAnalytics.byBu[selectedBu]) || {};
+  }, [funnelAnalytics, selectedBu]);
+
+  const monthOptions = useMemo(() => {
+    const keys = Object.keys(monthlyMap || {}).filter(
+      (ym) => /^\d{4}-\d{2}$/.test(ym) && ym <= currCalendarYm
+    );
+    return Array.from(new Set([currCalendarYm, prevCompletedYm, ...keys]))
+      .filter(Boolean)
+      .sort()
+      .reverse();
+  }, [monthlyMap, currCalendarYm, prevCompletedYm]);
+
+  const compareYm = useMemo(() => getPrevYm_(selectedYm), [selectedYm]);
+
+  const metrics = useMemo(() => {
+    const curr = (monthlyMap && monthlyMap[selectedYm]) || {};
+    const prev = (monthlyMap && monthlyMap[compareYm]) || {};
+
+    const calc = (numKey, denKey) => {
+      const cNum = Number(curr[numKey] || 0);
+      const cDen = Number(curr[denKey] || 0);
+      const pNum = Number(prev[numKey] || 0);
+      const pDen = Number(prev[denKey] || 0);
+      const rate = cDen > 0 ? (cNum / cDen) * 100 : null;
+      const prevRate = pDen > 0 ? (pNum / pDen) * 100 : null;
+      const diffPp = rate !== null && prevRate !== null ? rate - prevRate : null;
+      const relPct = diffPp !== null && prevRate > 0 ? (diffPp / prevRate) * 100 : null;
+      return { cNum, cDen, pNum, pDen, rate, prevRate, diffPp, relPct };
+    };
+
+    return {
+      r1ToOffer: calc('offered', 'r1Shortlist'),
+      offerToJoin: calc('joined', 'offered'),
+    };
+  }, [monthlyMap, selectedYm, compareYm]);
+
+  const isPrevActive = selectedYm === prevCompletedYm;
+  const isCurrActive = selectedYm === currCalendarYm;
+
+  const renderBadge = ({ title, unitTag, m, numLabel, denLabel }) => {
+    const hasRate = m.rate !== null;
+    const hasDelta = m.diffPp !== null;
+    const isUp = hasDelta && m.diffPp >= 0;
+    const deltaColor = !hasDelta ? '#64748b' : isUp ? '#10b981' : '#f87171';
+
+    const rateText = hasRate ? `${m.rate.toFixed(1)}%` : '—';
+    const deltaText = hasDelta
+      ? `${isUp ? '+' : ''}${m.diffPp.toFixed(1)}% ${isUp ? '↑' : '↓'}`
+      : '—';
+    const prevShort = compareYm ? shortMonthLabel_(compareYm).split(' ')[0] : 'Prev';
+    const prevText =
+      m.prevRate !== null ? `vs ${prevShort} ${m.prevRate.toFixed(1)}%` : `vs ${prevShort} —`;
+
+    const relNote =
+      m.relPct !== null ? ` (${m.relPct >= 0 ? '+' : ''}${m.relPct.toFixed(1)}% rel)` : '';
+
+    const tooltip = [
+      `${shortMonthLabel_(selectedYm)}: ${fmt(m.cNum)} ${numLabel} / ${fmt(m.cDen)} ${denLabel} (${rateText})`,
+      `Prev (${shortMonthLabel_(compareYm)}): ${fmt(m.pNum)} / ${fmt(m.pDen)} (${
+        m.prevRate !== null ? `${m.prevRate.toFixed(1)}%` : '—'
+      })`,
+      hasDelta ? `MoM change: ${isUp ? '+' : ''}${m.diffPp.toFixed(1)} pp${relNote}` : null,
+      'Click to jump to Stage-Wise Funnel',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    return (
+      <button
+        type="button"
+        onClick={onJumpToFunnel}
+        title={tooltip}
+        className="opt6-ticker-badge"
+      >
+        <div className="opt6-ticker-top">
+          <span className="opt6-ticker-label">{title}</span>
+          <span className="opt6-ticker-delta" style={{ color: deltaColor }}>
+            {deltaText}
+          </span>
+        </div>
+        <div className="opt6-ticker-bottom">
+          <span className="opt6-ticker-main">
+            <strong className="opt6-ticker-val">{rateText}</strong>
+            <span className="opt6-ticker-unit">{unitTag}</span>
+          </span>
+          <span className="opt6-ticker-prev">{prevText}</span>
+        </div>
+      </button>
+    );
+  };
+
+  return (
+    <div className="opt6-ticker-shell" aria-label="Monthly conversion rate tickers">
+      {renderBadge({
+        title: 'R1 → OFFER',
+        unitTag: 'CONV',
+        m: metrics.r1ToOffer,
+        numLabel: 'offers',
+        denLabel: 'R1 shortlists',
+      })}
+
+      <div className="opt6-ticker-divider" />
+
+      {renderBadge({
+        title: 'OFFER → JOIN',
+        unitTag: 'RATE',
+        m: metrics.offerToJoin,
+        numLabel: 'joined',
+        denLabel: 'offers',
+      })}
+
+      <div className="opt6-ticker-divider" />
+
+      <div className="opt6-ticker-controls">
+        <div className="opt6-quick-toggle" role="group" aria-label="Switch between last completed month and current month">
+          <button
+            type="button"
+            onClick={() => setSelectedYm(prevCompletedYm)}
+            className={isPrevActive ? 'active' : ''}
+            title={`Last completed month (${shortMonthLabel_(prevCompletedYm)})`}
+          >
+            Prev
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedYm(currCalendarYm)}
+            className={isCurrActive ? 'active' : ''}
+            title={`Current month (${shortMonthLabel_(currCalendarYm)})`}
+          >
+            Curr
+          </button>
+        </div>
+
+        <select
+          value={selectedYm}
+          onChange={(e) => setSelectedYm(e.target.value)}
+          aria-label="Select conversion month"
+          className="opt6-month-select"
+        >
+          {monthOptions.map((ym) => (
+            <option key={ym} value={ym} style={{ background: '#0f172a', color: '#f8fafc' }}>
+              {shortMonthLabel_(ym)}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
 /* ---------- Sleek Modern Stage-Wise Recruitment Funnel & Joining Bifurcation Section ---------- */
 
 const STAGE_ACCENTS = {
@@ -3091,6 +3267,7 @@ function RecruitmentFunnelAndBifurcationSection({
 
   return (
     <section
+      id="recruitment-funnel-section"
       className="panel"
       style={{
         marginTop: '28px',
@@ -4860,7 +5037,9 @@ function CostAndRoiAnalyticsSection({
       </div>
     </section>
   );
-}/* ---------- Channel Analysis Section ---------- */
+}
+
+/* ---------- Channel Analysis Section ---------- */
 
 function ChannelAnalysisSection({ 
   channelBreakdown = {}, channelBreakdownByBu = {}, 
@@ -6245,56 +6424,6 @@ function RecruiterPerformanceSection({
   );
 }
 
-/* ---------- TA Governance & Process Compliance Section ---------- */
-
-const DEFAULT_COMPLIANCE_ITEMS = [
-  { processArea: 'Position Master', frequency: 'Daily', complianceStatus: 'On Track', lastUpdated: '19 Nov 2026', remarks: 'Updated daily by 9 PM', link: '' },
-  { processArea: 'Job Posting', frequency: 'Weekly', complianceStatus: 'On Track', lastUpdated: '18 Nov 2026', remarks: 'Audit done every Wednesday and report shared', link: '' },
-  { processArea: 'Recruitment Pitch', frequency: 'Ongoing', complianceStatus: 'On Track', lastUpdated: '15 Nov 2026', remarks: 'Updated', link: '' },
-  { processArea: 'Recruiter Branding', frequency: 'Ongoing', complianceStatus: 'On Track', lastUpdated: '15 Nov 2026', remarks: 'Updated (LinkedIn Update for all)', link: '' },
-  { processArea: 'Explore and pilot AI tools for sourcing, screening and high-volume rec', frequency: 'Monthly', complianceStatus: 'Partial', lastUpdated: '10 Nov 2026', remarks: 'Dassh AI has been selected and pilot for 1 month has been started', link: '' },
-  { processArea: 'Darwin Compliance', frequency: 'Ongoing', complianceStatus: 'Partial', lastUpdated: '18 Nov 2026', remarks: 'Recruiter is 100% compliant with Darwin Box. Profile sharing and feedback sharing by stakeholder is ~80%. End to end recruitment is managed through Darwin box where recruiter completes task on behalf of hiring manager in case they are unable to', link: '' },
-  { processArea: 'Interview Process/Hiring Manager SLA', frequency: 'Ongoing', complianceStatus: 'On Track', lastUpdated: '18 Nov 2026', remarks: 'Process adhered; operating as per defined governance. On Track.', link: '' },
-  { processArea: 'Offer Governance', frequency: 'Ongoing', complianceStatus: 'On Track', lastUpdated: '18 Nov 2026', remarks: 'Updated and all offers are approved by respective designated approval authority', link: '' },
-  { processArea: 'Source Attribution', frequency: 'Ongoing', complianceStatus: 'On Track', lastUpdated: '18 Nov 2026', remarks: 'Process adhered; operating as per defined governance.', link: '' },
-  { processArea: 'Recruiter Productivity', frequency: 'Weekly', complianceStatus: 'On Track', lastUpdated: '16 Nov 2026', remarks: 'Operating as per defined governance and weekly reports have been shared', link: '' },
-  { processArea: 'Recruitment Funnel', frequency: 'Ongoing', complianceStatus: 'On Track', lastUpdated: '18 Nov 2026', remarks: 'Process adhered; operating as per defined governance.', link: '' },
-  { processArea: 'Daily Position Governance', frequency: 'Daily', complianceStatus: 'On Track', lastUpdated: '19 Nov 2026', remarks: 'Daily position governance has been updated daily before 9 PM daily including end to end recruitment cycle', link: '' },
-  { processArea: 'BU TA Reporting', frequency: 'Weekly', complianceStatus: 'On Track', lastUpdated: '16 Nov 2026', remarks: 'On Track — Weekly reports have been shared with respective BU Heads and regular catch ups have been done to discuss priorities and challenges', link: '' },
-  { processArea: 'Candidate Engagement', frequency: 'Ongoing', complianceStatus: 'Pending', lastUpdated: '12 Nov 2026', remarks: 'Pending', link: '' },
-  { processArea: 'Internal TA Governance', frequency: 'Weekly', complianceStatus: 'On Track', lastUpdated: '16 Nov 2026', remarks: 'Regular meetings have been done with team including 1 on 1 wherever required and MoM has been shared', link: '' },
-  { processArea: 'JD & Hiring Brief Governance', frequency: 'Ongoing', complianceStatus: 'Partial', lastUpdated: '14 Nov 2026', remarks: 'All jobs have been updated on the career page.\n\nPDF and Playbook are partially updated. JDs for recent roles are pending.', link: '' },
-];
-
-function getComplianceBadgeMeta(rawStatus) {
-  const st = norm(rawStatus);
-  if (st.includes('pend')) {
-    return {
-      key: 'pending',
-      label: 'Pending',
-      color: '#f87171',
-      bg: 'rgba(239, 68, 68, 0.14)',
-      border: 'rgba(239, 68, 68, 0.45)',
-    };
-  }
-  if (st.includes('part') || st.includes('progress') || st.includes('pilot')) {
-    return {
-      key: 'partial',
-      label: 'Partial / In Progress',
-      color: '#eab308',
-      bg: 'rgba(234, 179, 8, 0.14)',
-      border: 'rgba(234, 179, 8, 0.45)',
-    };
-  }
-  return {
-    key: 'compliant',
-    label: 'On Track',
-    color: '#10b981',
-    bg: 'rgba(16, 185, 129, 0.14)',
-    border: 'rgba(16, 185, 129, 0.45)',
-  };
-}
-
 /* ---------- Compliance & SLA Tracker Section ---------- */
 
 const COMP_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -7651,7 +7780,7 @@ function DailyReportSection({ dailyReport }) {
               }}
             >
               <div style={{ padding: screenshotMode ? '7px 10px' : '9px 13px', borderBottom: `1px solid ${borderColor}`, fontWeight: 700, fontSize: '12.5px' }}>
-1. Daily Target vs. Actual Summary
+                1. Daily Target vs. Actual Summary
               </div>
               <div className="table-scroll" style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: tableFont }}>
@@ -7717,7 +7846,7 @@ function DailyReportSection({ dailyReport }) {
               }}
             >
               <div style={{ padding: screenshotMode ? '7px 10px' : '9px 13px', borderBottom: `1px solid ${borderColor}`, fontWeight: 700, fontSize: '12.5px' }}>
-2. Stage Pipeline &amp; Movement vs. Yesterday
+                2. Stage Pipeline &amp; Movement vs. Yesterday
               </div>
               <div className="table-scroll" style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: tableFont }}>
@@ -7794,7 +7923,7 @@ function DailyReportSection({ dailyReport }) {
               }}
             >
               <span style={{ fontWeight: 700, fontSize: '12.5px' }}>
-3. Recruiter Activity &amp; Closures ({formatMonthLabel(activeMonth)} MTD)
+                3. Recruiter Activity &amp; Closures ({formatMonthLabel(activeMonth)} MTD)
               </span>
 
               {useTwoColRecruiters && (
@@ -8411,7 +8540,7 @@ export default function Dashboard({ unitKey = 'overall' }) {
     });
   }, []);
 
-const openBuModal = useCallback((buLabel, unitJobs, metricType) => {
+  const openBuModal = useCallback((buLabel, unitJobs, metricType) => {
     const buJobs = (unitJobs || []).filter(
       (j) => j.businessUnit === buLabel && (selectedHm === 'all' || norm(j.hiringManager) === norm(selectedHm))
     );
@@ -8575,7 +8704,7 @@ const openBuModal = useCallback((buLabel, unitJobs, metricType) => {
   const muTotals = useMemo(() => (datasets.mu ? sumManpower(datasets.mu.businessUnits) : null), [datasets.mu]);
   const tetrTotals = useMemo(() => (datasets.tetr ? sumManpower(datasets.tetr.businessUnits) : null), [datasets.tetr]);
 
-const hiringManagerOptions = useMemo(() => {
+  const hiringManagerOptions = useMemo(() => {
     if (!data || !Array.isArray(data.jobs)) return [];
     const set = new Set();
     data.jobs.forEach((j) => {
@@ -8642,50 +8771,22 @@ const hiringManagerOptions = useMemo(() => {
           <style jsx global>{`
             :root {
               color-scheme: dark;
+              --opt6-bg: #090d16;
+              --opt6-surface: #111827;
+              --opt6-surface-soft: rgba(17, 24, 39, 0.78);
+              --opt6-border: rgba(148, 163, 184, 0.14);
+              --opt6-border-strong: rgba(148, 163, 184, 0.28);
             }
             html, body, .page {
-              background-color: #0b1120 !important;
-              color: #f8fafc !important;
+              background-color: var(--opt6-bg) !important;
+              color: #f1f5f9 !important;
+              font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+              -webkit-font-smoothing: antialiased;
             }
-.kpis > div,
-            .panel,
-            .figs > div {
-              background-color: #111827 !important;
-              border-color: rgba(255, 255, 255, 0.12) !important;
-              color: #f8fafc !important;
-            }
-.kpis {
-              background: #111827 !important;
-              border-color: rgba(255, 255, 255, 0.12) !important;
-            }
-            .kpis > div.hl {
-              background: rgba(234, 179, 8, 0.14) !important;
-              background-image: none !important;
-              border-color: rgba(234, 179, 8, 0.4) !important;
-              color: #f8fafc !important;
-            }
-            .kpis > div.hl span {
-              color: #cbd5e1 !important;
-            }
-            .chip {
-              background-color: rgba(255, 255, 255, 0.06) !important;
-              border-color: rgba(255, 255, 255, 0.16) !important;
-              color: #e2e8f0 !important;
-            }
-            .chip.on {
-              background-color: #059669 !important;
-              border-color: #10b981 !important;
-              color: #ffffff !important;
-            }
-            table.bu-table,
-            table.jobs {
-              background-color: #0f172a !important;
-              color: #f8fafc !important;
-            }
-            table.bu-table td,
-            table.jobs td {
-              border-bottom-color: rgba(255, 255, 255, 0.08) !important;
-              color: #e2e8f0 !important;
+            h1, h2, h3, h4, .n, td.n, th.n, .mono {
+              font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+              font-variant-numeric: tabular-nums;
+              letter-spacing: -0.02em;
             }
             .wrap, .top-inner {
               max-width: 1460px !important;
@@ -8698,36 +8799,402 @@ const hiringManagerOptions = useMemo(() => {
                 padding-right: 14px !important;
               }
             }
-            .table-scroll {
-              overflow-x: auto !important;
-              -webkit-overflow-scrolling: touch;
-              scrollbar-width: thin;
-              scrollbar-color: rgba(148, 163, 184, 0.45) rgba(15, 23, 42, 0.4);
+
+            /* Unified Option 6 Panel & Section Header Polish (Applies to ALL Sections) */
+            .panel,
+            section.panel,
+            .figs > div {
+              background-color: var(--opt6-surface-soft) !important;
+              border: 1px solid var(--opt6-border) !important;
+              border-radius: 14px !important;
+              color: #f1f5f9 !important;
+              box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
             }
-            .table-scroll::-webkit-scrollbar {
+            .panel h2,
+            section.panel h2,
+            main section > div > h2 {
+              font-size: 19px !important;
+              font-weight: 700 !important;
+              color: #f8fafc !important;
+              letter-spacing: -0.02em;
+            }
+            .kicker {
+              font-size: 10.5px !important;
+              font-weight: 700 !important;
+              text-transform: uppercase !important;
+              letter-spacing: 0.08em !important;
+              color: #eab308 !important;
+            }
+
+            /* Top Header Bar (Option 6) */
+            header.top {
+              background: linear-gradient(180deg, rgba(15, 23, 42, 0.96) 0%, rgba(9, 13, 22, 0.92) 100%) !important;
+              border-top: 2px solid #eab308;
+              border-bottom: 1px solid var(--opt6-border) !important;
+              padding: 10px 0 14px !important;
+              margin-bottom: 16px !important;
+            }
+            .opt6-utility-bar {
+              display: flex;
+              align-items: center;
+              justify-content: flex-end;
+              gap: 10px;
+              flex-wrap: wrap;
+              padding-bottom: 10px;
+              margin-bottom: 10px;
+              border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+            }
+            .opt6-header-main {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 16px;
+              flex-wrap: wrap;
+            }
+            .opt6-brand-stack {
+              display: flex;
+              flex-direction: column;
+              gap: 8px;
+              min-width: 0;
+            }
+            .opt6-title-row {
+              display: flex;
+              align-items: center;
+              gap: 10px;
+              flex-wrap: wrap;
+            }
+            .opt6-title-row h1 {
+              margin: 0 !important;
+              font-size: 23px !important;
+              font-weight: 800 !important;
+              color: #f8fafc !important;
+              line-height: 1.15 !important;
+            }
+            .opt6-live-dot {
+              width: 8px;
               height: 8px;
+              border-radius: 50%;
+              background: #10b981;
+              box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+              flex-shrink: 0;
             }
-            .table-scroll::-webkit-scrollbar-track {
-              background: rgba(15, 23, 42, 0.35);
+
+            /* Compact Segmented Entity Switcher */
+            .opt6-entity-seg {
+              display: inline-flex;
+              align-items: center;
+              gap: 3px;
+              padding: 3px;
+              border-radius: 10px;
+              background: rgba(255, 255, 255, 0.04);
+              border: 1px solid var(--opt6-border);
+              width: fit-content;
+              flex-wrap: wrap;
+            }
+            .opt6-entity-btn {
+              display: inline-flex;
+              align-items: center;
+              gap: 6px;
+              padding: 5px 11px;
+              border-radius: 7px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: #94a3b8;
+              font-size: 12.5px;
+              font-weight: 600;
+              cursor: pointer;
+              transition: all 0.14s ease;
+            }
+            .opt6-entity-btn:hover {
+              color: #f8fafc;
+              background: rgba(255, 255, 255, 0.05);
+            }
+            .opt6-entity-btn.active {
+              background: #059669;
+              border-color: rgba(16, 185, 129, 0.65);
+              color: #ffffff;
+              box-shadow: 0 2px 10px rgba(5, 150, 105, 0.3);
+            }
+            .opt6-entity-count {
+              font-size: 11px;
+              font-weight: 700;
+              padding: 1px 6px;
               border-radius: 999px;
+              background: rgba(255, 255, 255, 0.09);
+              color: #cbd5e1;
+              font-variant-numeric: tabular-nums;
             }
-            .table-scroll::-webkit-scrollbar-thumb {
-              background: rgba(148, 163, 184, 0.45);
+            .opt6-entity-btn.active .opt6-entity-count {
+              background: rgba(0, 0, 0, 0.26);
+              color: #ffffff;
+            }
+
+            /* Compact Header Conversion Ticker Shell */
+            .opt6-ticker-shell {
+              display: inline-flex;
+              align-items: center;
+              flex-wrap: wrap;
+              gap: 2px;
+              padding: 4px 6px;
+              border-radius: 11px;
+              background: rgba(15, 23, 42, 0.88);
+              border: 1px solid var(--opt6-border-strong);
+              box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+            }
+            .opt6-ticker-badge {
+              display: flex;
+              flex-direction: column;
+              gap: 3px;
+              min-width: 158px;
+              padding: 5px 10px;
+              border-radius: 7px;
+              border: 1px solid transparent;
+              background: transparent;
+              color: inherit;
+              text-align: left;
+              cursor: pointer;
+              transition: background 0.15s ease, border-color 0.15s ease;
+            }
+            .opt6-ticker-badge:hover {
+              background: rgba(255, 255, 255, 0.05);
+              border-color: rgba(148, 163, 184, 0.22);
+            }
+            .opt6-ticker-top,
+            .opt6-ticker-bottom {
+              display: flex;
+              align-items: baseline;
+              justify-content: space-between;
+              gap: 10px;
+              width: 100%;
+            }
+            .opt6-ticker-label {
+              font-size: 10px;
+              font-weight: 700;
+              letter-spacing: 0.06em;
+              color: #94a3b8;
+              white-space: nowrap;
+            }
+            .opt6-ticker-delta {
+              font-size: 11px;
+              font-weight: 700;
+              font-variant-numeric: tabular-nums;
+              white-space: nowrap;
+            }
+            .opt6-ticker-main {
+              display: inline-flex;
+              align-items: baseline;
+              gap: 4px;
+            }
+            .opt6-ticker-val {
+              font-size: 16.5px;
+              font-weight: 800;
+              color: #f8fafc;
+              line-height: 1.1;
+              font-variant-numeric: tabular-nums;
+            }
+            .opt6-ticker-unit {
+              font-size: 9.5px;
+              font-weight: 700;
+              color: #64748b;
+              letter-spacing: 0.04em;
+            }
+            .opt6-ticker-prev {
+              font-size: 10.5px;
+              color: #64748b;
+              font-weight: 500;
+              white-space: nowrap;
+              font-variant-numeric: tabular-nums;
+            }
+            .opt6-ticker-divider {
+              width: 1px;
+              height: 32px;
+              background: rgba(148, 163, 184, 0.18);
+              margin: 0 2px;
+            }
+            .opt6-ticker-controls {
+              display: flex;
+              flex-direction: column;
+              gap: 4px;
+              padding: 2px 4px 2px 6px;
+            }
+            .opt6-quick-toggle {
+              display: inline-flex;
+              padding: 2px;
+              border-radius: 6px;
+              background: rgba(255, 255, 255, 0.05);
+              border: 1px solid rgba(148, 163, 184, 0.22);
+            }
+            .opt6-quick-toggle button {
+              border: none;
+              background: transparent;
+              color: #94a3b8;
+              font-size: 10px;
+              font-weight: 700;
+              padding: 2px 7px;
+              border-radius: 4px;
+              cursor: pointer;
+              transition: all 0.14s ease;
+            }
+            .opt6-quick-toggle button.active {
+              background: #059669;
+              color: #ffffff;
+            }
+            .opt6-month-select {
+              height: 22px;
+              padding: 0 6px;
+              border-radius: 5px;
+              border: 1px solid rgba(148, 163, 184, 0.24);
+              background: rgba(255, 255, 255, 0.04);
+              color: #cbd5e1;
+              font-size: 10.5px;
+              font-weight: 600;
+              cursor: pointer;
+            }
+
+            /* Single-Row Scrollable Business Unit Pills */
+            .opt6-bu-nav {
+              display: flex;
+              align-items: center;
+              gap: 7px;
+              overflow-x: auto;
+              padding-bottom: 4px;
+              margin-bottom: 14px;
+              scrollbar-width: thin;
+            }
+            .chip {
+              background-color: rgba(255, 255, 255, 0.045) !important;
+              border: 1px solid var(--opt6-border) !important;
+              color: #cbd5e1 !important;
+              font-size: 12.5px !important;
+              font-weight: 600 !important;
+              padding: 6px 12px !important;
+              border-radius: 999px !important;
+              white-space: nowrap !important;
+              flex-shrink: 0;
+              transition: all 0.14s ease;
+            }
+            .chip:hover {
+              border-color: var(--opt6-border-strong) !important;
+              color: #ffffff !important;
+            }
+            .chip.on {
+              background-color: #059669 !important;
+              border-color: #10b981 !important;
+              color: #ffffff !important;
+              box-shadow: 0 2px 8px rgba(5, 150, 105, 0.28);
+            }
+
+            /* Option 6 Top-Accented Minimalist KPI Cards */
+            .opt6-kpi-grid {
+              display: grid;
+              grid-template-columns: repeat(6, minmax(0, 1fr));
+              gap: 12px;
+              margin-bottom: 20px;
+            }
+            @media (max-width: 1120px) {
+              .opt6-kpi-grid {
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+              }
+            }
+            @media (max-width: 640px) {
+              .opt6-kpi-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+              }
+              .opt6-ticker-divider {
+                display: none;
+              }
+            }
+            .opt6-kpi-card {
+              background: var(--opt6-surface-soft);
+              border: 1px solid var(--opt6-border);
+              border-top: 2px solid rgba(148, 163, 184, 0.32);
+              border-radius: 12px;
+              padding: 13px 15px;
+              display: flex;
+              flex-direction: column;
+              justify-content: space-between;
+              gap: 6px;
+              min-height: 92px;
+              transition: border-color 0.15s ease, transform 0.14s ease, background 0.15s ease;
+            }
+            .opt6-kpi-card.clickable {
+              cursor: pointer;
+            }
+            .opt6-kpi-card.clickable:hover {
+              border-color: var(--opt6-border-strong);
+              background: rgba(30, 41, 59, 0.72);
+              transform: translateY(-1px);
+            }
+            .opt6-kpi-card.accent-sky {
+              border-top-color: #38bdf8;
+            }
+            .opt6-kpi-card.accent-emerald {
+              border-top-color: #10b981;
+            }
+            .opt6-kpi-card.accent-gold {
+              border-top-color: #eab308;
+              background: linear-gradient(180deg, rgba(234, 179, 8, 0.09) 0%, rgba(17, 24, 39, 0.78) 100%);
+            }
+            .opt6-kpi-head {
+              display: flex;
+              align-items: center;
+              justify-content: space-between;
+              gap: 6px;
+              font-size: 12px;
+              font-weight: 600;
+              color: #94a3b8;
+            }
+            .opt6-kpi-num {
+              font-size: 27px;
+              font-weight: 800;
+              line-height: 1.1;
+              color: #f8fafc;
+              font-variant-numeric: tabular-nums;
+              letter-spacing: -0.025em;
+            }
+            .opt6-kpi-sub {
+              font-size: 11px;
+              color: #64748b;
+              font-weight: 500;
+              line-height: 1.3;
+            }
+            .opt6-pill-tag {
+              font-size: 9.5px;
+              font-weight: 700;
+              padding: 2px 7px;
               border-radius: 999px;
+              text-transform: uppercase;
+              letter-spacing: 0.04em;
+              white-space: nowrap;
             }
-            .table-scroll::-webkit-scrollbar-thumb:hover {
-              background: rgba(148, 163, 184, 0.7);
+
+            /* Unified Sleek Tables Across All Sections */
+            table.bu-table,
+            table.jobs {
+              background-color: #0d1424 !important;
+              color: #f1f5f9 !important;
+              border-collapse: collapse;
             }
-     .table-scroll {
-              background: transparent !important;
-              border-color: rgba(255, 255, 255, 0.1) !important;
+            table.bu-table thead th,
+            table.jobs thead th {
+              background: rgba(30, 41, 59, 0.78) !important;
+              color: #94a3b8 !important;
+              font-size: 11px !important;
+              font-weight: 700 !important;
+              text-transform: uppercase;
+              letter-spacing: 0.05em;
+              border-bottom: 1px solid var(--opt6-border) !important;
             }
-            table,
-            table.sleek-funnel-table,
-            svg {
-              background: transparent !important;
-            }     
-table.bu-table,
+            table.bu-table td,
+            table.jobs td {
+              border-bottom-color: rgba(148, 163, 184, 0.08) !important;
+              color: #e2e8f0 !important;
+            }
+            table.bu-table tbody tr:hover,
+            table.jobs tbody tr:hover {
+              background: rgba(56, 189, 248, 0.055) !important;
+            }
+            table.bu-table,
             table.bu-table tr,
             table.bu-table th,
             table.bu-table td,
@@ -8735,26 +9202,61 @@ table.bu-table,
             table.jobs tr,
             table.jobs th,
             table.jobs td {
-              border-color: rgba(255, 255, 255, 0.08) !important;
+              border-color: rgba(148, 163, 184, 0.09) !important;
             }
             table.bu-table button.link {
               color: #e2e8f0 !important;
-              border-bottom-color: rgba(255, 255, 255, 0.25) !important;
-              text-decoration-color: rgba(255, 255, 255, 0.25) !important;
+              border-bottom-color: rgba(148, 163, 184, 0.25) !important;
+              text-decoration-color: rgba(148, 163, 184, 0.25) !important;
+              font-weight: 600;
             }
-`}</style>
+            .table-scroll {
+              overflow-x: auto !important;
+              -webkit-overflow-scrolling: touch;
+              scrollbar-width: thin;
+              scrollbar-color: rgba(148, 163, 184, 0.4) rgba(15, 23, 42, 0.35);
+              background: transparent !important;
+              border-color: var(--opt6-border) !important;
+              border-radius: 12px;
+            }
+            .table-scroll::-webkit-scrollbar {
+              height: 7px;
+            }
+            .table-scroll::-webkit-scrollbar-track {
+              background: rgba(15, 23, 42, 0.35);
+              border-radius: 999px;
+            }
+            .table-scroll::-webkit-scrollbar-thumb {
+              background: rgba(148, 163, 184, 0.4);
+              border-radius: 999px;
+            }
+            .table-scroll::-webkit-scrollbar-thumb:hover {
+              background: rgba(148, 163, 184, 0.65);
+            }
+            table,
+            table.sleek-funnel-table,
+            svg {
+              background: transparent !important;
+            }
+          `}</style>
 
           <header className="top">
-            <div className="top-inner">
-              <div>
-                <p className="kicker">Talent Acquisition</p>
-                <h1>{currentMeta.title}</h1>
-              </div>
-              <div className="actions" style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                {data && <span className="stamp">Data as of {updated} IST</span>}
-
-                <button type="button" className="refresh" onClick={() => load(true)} disabled={refreshing}>
-                  <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" className={refreshing ? 'spin' : ''}>
+            <div className="top-inner" style={{ display: 'block' }}>
+              {/* Slim Utility Strip: Timestamp, Refresh, Sign Out */}
+              <div className="opt6-utility-bar">
+                {data && (
+                  <span className="stamp" style={{ fontSize: '11.5px', color: '#94a3b8', marginRight: 'auto' }}>
+                    Last synced {updated} IST
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className="refresh"
+                  onClick={() => load(true)}
+                  disabled={refreshing}
+                  style={{ height: '30px', padding: '0 11px', fontSize: '12px', borderRadius: '7px' }}
+                >
+                  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" className={refreshing ? 'spin' : ''}>
                     <path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                   {refreshing ? 'Refreshing…' : 'Refresh data'}
@@ -8765,17 +9267,66 @@ table.bu-table,
                     onClick={onSignOut}
                     title={`Signed in as ${currentUser.email}`}
                     style={{
-                      padding: '8px 12px',
-                      borderRadius: '8px',
-                      border: '1px solid rgba(255,255,255,0.2)',
-                      background: 'rgba(255,255,255,0.06)',
-                      color: 'inherit',
-                      fontSize: '13px',
+                      height: '30px',
+                      padding: '0 10px',
+                      borderRadius: '7px',
+                      border: '1px solid rgba(148, 163, 184, 0.22)',
+                      background: 'rgba(255, 255, 255, 0.04)',
+                      color: '#cbd5e1',
+                      fontSize: '12px',
+                      fontWeight: 600,
                       cursor: 'pointer',
                     }}
                   >
                     {currentUser.name} · Sign out
                   </button>
+                )}
+              </div>
+
+              {/* Main Option 6 Header: Brand + Compact Entity Switcher (Left) & Mini Conversion Tickers (Right) */}
+              <div className="opt6-header-main">
+                <div className="opt6-brand-stack">
+                  <div className="opt6-title-row">
+                    <h1>Talent Acquisition</h1>
+                    <span className="opt6-live-dot" title="Live sheet sync active" />
+                    <span style={{ fontSize: '12.5px', color: '#94a3b8', fontWeight: 500 }}>
+                      · {currentMeta.title}
+                    </span>
+                  </div>
+
+                  {data && (
+                    <nav className="opt6-entity-seg" aria-label="Payroll Unit Slicer">
+                      {Object.values(UNIT_META).map((u) => {
+                        const isSelected = activeUnit === u.key;
+                        return (
+                          <button
+                            key={u.key}
+                            type="button"
+                            aria-pressed={isSelected}
+                            onClick={() => handleSelectUnit(u.key)}
+                            className={`opt6-entity-btn${isSelected ? ' active' : ''}`}
+                          >
+                            <span>{u.label}</span>
+                            <span className="opt6-entity-count">{fmt(slicerCounts[u.key])}</span>
+                          </button>
+                        );
+                      })}
+                    </nav>
+                  )}
+                </div>
+
+                {data && (
+                  <ConversionTickerGroup
+                    funnelAnalytics={data.funnelAnalytics}
+                    selectedBu={bu}
+                    onJumpToFunnel={() => {
+                      setMainSectionTab('reports');
+                      setTimeout(() => {
+                        const el = document.getElementById('recruitment-funnel-section');
+                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 60);
+                    }}
+                  />
                 )}
               </div>
             </div>
@@ -8794,58 +9345,7 @@ table.bu-table,
 
             {data && (
               <>
-                <nav
-                  aria-label="Payroll Unit Slicer"
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-                    gap: '12px',
-                    marginBottom: '20px',
-                  }}
-                >
-                  {Object.values(UNIT_META).map((u) => {
-                    const isSelected = activeUnit === u.key;
-                    return (
-                      <button
-                        key={u.key}
-                        type="button"
-                        aria-pressed={isSelected}
-                        onClick={() => handleSelectUnit(u.key)}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '14px 18px',
-                          borderRadius: '10px',
-                          border: isSelected ? '2px solid #eab308' : '1px solid rgba(255, 255, 255, 0.14)',
-                          background: isSelected ? '#059669' : 'rgba(255, 255, 255, 0.05)',
-                          color: isSelected ? '#ffffff' : '#e2e8f0',
-                          fontWeight: 600,
-                          fontSize: '15px',
-                          cursor: 'pointer',
-                          boxShadow: isSelected ? '0 4px 12px rgba(5, 150, 105, 0.35)' : 'none',
-                          transition: 'all 0.15s ease',
-                        }}
-                      >
-                        <span>{u.label}</span>
-                        <span
-                          style={{
-                            fontSize: '12px',
-                            fontWeight: 600,
-                            padding: '3px 10px',
-                            borderRadius: '999px',
-                            background: isSelected ? 'rgba(0, 0, 0, 0.25)' : 'rgba(255, 255, 255, 0.1)',
-                            color: isSelected ? '#ffffff' : '#cbd5e1',
-                          }}
-                        >
-                          {fmt(slicerCounts[u.key])} open roles
-                        </span>
-                      </button>
-                    );
-                  })}
-                </nav>
-
-                <nav className="chips" aria-label="Business Unit">
+                <nav className="opt6-bu-nav" aria-label="Business Unit">
                   {['all', ...data.businessUnits.map((b) => b.label)].map((label) => (
                     <button
                       key={label}
@@ -8859,14 +9359,36 @@ table.bu-table,
                   ))}
                 </nav>
 
-                <section aria-label="Manpower summary" className="kpis">
-                  <div>
-                    <span>Open roles</span>
-                    <b>{fmt(kpi.openRoles)}</b>
-                    {kpi.needToClose > 0 && <small>{fmt(kpi.needToClose)} need to close</small>}
+                <section aria-label="Manpower summary" className="opt6-kpi-grid">
+                  <div className="opt6-kpi-card">
+                    <div className="opt6-kpi-head">
+                      <span>Open Roles</span>
+                    </div>
+                    <strong className="opt6-kpi-num">{fmt(kpi.openRoles)}</strong>
+                    <div className="opt6-kpi-sub">
+                      {kpi.needToClose > 0 ? (
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '1px 7px',
+                            borderRadius: '999px',
+                            background: 'rgba(234, 179, 8, 0.14)',
+                            border: '1px solid rgba(234, 179, 8, 0.35)',
+                            color: '#fbbf24',
+                            fontWeight: 700,
+                            fontSize: '10.5px',
+                          }}
+                        >
+                          {fmt(kpi.needToClose)} need to close
+                        </span>
+                      ) : (
+                        'Active requisitions'
+                      )}
+                    </div>
                   </div>
 
                   <div
+                    className="opt6-kpi-card accent-sky clickable"
                     role="button"
                     tabIndex={0}
                     onClick={() => setShowPositionsSplitModal(true)}
@@ -8877,43 +9399,54 @@ table.bu-table,
                       }
                     }}
                     title="Click to view split between Ad-Hoc, Monthly Approved & Last Month C/F"
-                    style={{
-                      cursor: 'pointer',
-                      position: 'relative',
-                      transition: 'background 0.15s ease, box-shadow 0.15s ease',
-                    }}
                   >
-                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                      <span>Total positions</span>
+                    <div className="opt6-kpi-head">
+                      <span>Total Positions</span>
                       <span
+                        className="opt6-pill-tag"
                         style={{
-                          fontSize: '10px',
-                          fontWeight: 700,
-                          padding: '1px 6px',
-                          borderRadius: '999px',
-                          background: 'rgba(56, 189, 248, 0.16)',
-                          border: '1px solid rgba(56, 189, 248, 0.45)',
+                          background: 'rgba(56, 189, 248, 0.15)',
+                          border: '1px solid rgba(56, 189, 248, 0.42)',
                           color: '#38bdf8',
-                          textTransform: 'uppercase',
                         }}
                       >
                         View Split
                       </span>
-                    </span>
-                    <b style={{ color: '#38bdf8', textDecoration: 'underline', textDecorationColor: 'rgba(56, 189, 248, 0.45)', textUnderlineOffset: '4px' }}>
+                    </div>
+                    <strong className="opt6-kpi-num" style={{ color: '#f8fafc' }}>
                       {fmt(kpi.total)}
-                    </b>
-                    <small style={{ color: '#94a3b8' }}>
-                      Click for Ad-Hoc · Approved · C/F
-                    </small>
+                    </strong>
+                    <div className="opt6-kpi-sub">Click for Ad-Hoc · Approved · C/F</div>
                   </div>
 
-                  <div><span>Yet to offer</span><b>{fmt(kpi.yetToOffer)}</b></div>
-                  <div><span>Offered</span><b>{fmt(kpi.offered)}</b></div>
-                  <div><span>Joined</span><b>{fmt(kpi.joined)}</b></div>
+                  <div className="opt6-kpi-card">
+                    <div className="opt6-kpi-head">
+                      <span>Yet to Offer</span>
+                    </div>
+                    <strong className="opt6-kpi-num">{fmt(kpi.yetToOffer)}</strong>
+                    <div className="opt6-kpi-sub">Offer pipeline</div>
+                  </div>
+
+                  <div className="opt6-kpi-card">
+                    <div className="opt6-kpi-head">
+                      <span>Offered</span>
+                    </div>
+                    <strong className="opt6-kpi-num">{fmt(kpi.offered)}</strong>
+                    <div className="opt6-kpi-sub">Active offers</div>
+                  </div>
+
+                  <div className="opt6-kpi-card accent-emerald">
+                    <div className="opt6-kpi-head">
+                      <span>Joined</span>
+                    </div>
+                    <strong className="opt6-kpi-num" style={{ color: '#34d399' }}>
+                      {fmt(kpi.joined)}
+                    </strong>
+                    <div className="opt6-kpi-sub">Current cycle</div>
+                  </div>
 
                   <div
-                    className="hl"
+                    className="opt6-kpi-card accent-gold clickable"
                     role="button"
                     tabIndex={0}
                     onClick={() => setShowPendingHealthModal(true)}
@@ -8924,35 +9457,26 @@ table.bu-table,
                       }
                     }}
                     title="Click to view Pending Positions split by Job Health (On Track, Delayed, Critical)"
-                    style={{
-                      cursor: 'pointer',
-                      position: 'relative',
-                      transition: 'background 0.15s ease, box-shadow 0.15s ease',
-                    }}
                   >
-                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
-                      <span>Pending positions</span>
+                    <div className="opt6-kpi-head">
+                      <span>Pending Positions</span>
                       <span
+                        className="opt6-pill-tag"
                         style={{
-                          fontSize: '10px',
-                          fontWeight: 700,
-                          padding: '1px 6px',
-                          borderRadius: '999px',
-                          background: 'rgba(234, 179, 8, 0.22)',
-                          border: '1px solid rgba(234, 179, 8, 0.55)',
+                          background: 'rgba(234, 179, 8, 0.18)',
+                          border: '1px solid rgba(234, 179, 8, 0.48)',
                           color: '#eab308',
-                          textTransform: 'uppercase',
                         }}
                       >
                         Job Health
                       </span>
-                    </span>
-                    <b style={{ color: '#fde047', textDecoration: 'underline', textDecorationColor: 'rgba(234, 179, 8, 0.5)', textUnderlineOffset: '4px' }}>
+                    </div>
+                    <strong className="opt6-kpi-num" style={{ color: '#fde047' }}>
                       {fmt(kpi.pending)}
-                    </b>
-                    <small style={{ color: '#eab308' }}>
+                    </strong>
+                    <div className="opt6-kpi-sub" style={{ color: '#eab308' }}>
                       Click for On Track · Delayed · Critical
-                    </small>
+                    </div>
                   </div>
                 </section>
 
@@ -9307,7 +9831,7 @@ table.bu-table,
             )}
           </main>
 
-         <TotalPositionsModal
+          <TotalPositionsModal
             open={showPositionsSplitModal}
             onClose={() => setShowPositionsSplitModal(false)}
             scopeBUs={scopeBUs}
