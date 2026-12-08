@@ -1907,17 +1907,118 @@ function MomLineChart({ series, selectedBu, onSelectPoint }) {
 /* ---------- Sleek Modern Stage-Wise Recruitment Funnel & Joining Bifurcation Section ---------- */
 
 const STAGE_ACCENTS = {
-  'TA Round': { color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.1)', border: 'rgba(56, 189, 248, 0.3)' },
-  '1st Round': { color: '#818cf8', bg: 'rgba(129, 140, 248, 0.1)', border: 'rgba(129, 140, 248, 0.3)' },
-  '2nd Round': { color: '#a78bfa', bg: 'rgba(167, 139, 250, 0.1)', border: 'rgba(167, 139, 250, 0.3)' },
-  '3rd Round': { color: '#f472b6', bg: 'rgba(244, 114, 182, 0.1)', border: 'rgba(244, 114, 182, 0.3)' },
-  'Offers': { color: '#eab308', bg: 'rgba(234, 179, 8, 0.1)', border: 'rgba(234, 179, 8, 0.3)' },
-  'Joining Stage': { color: '#10b981', bg: 'rgba(16, 185, 129, 0.1)', border: 'rgba(16, 185, 129, 0.3)' },
-  'Channel': { color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.1)', border: 'rgba(56, 189, 248, 0.3)' },
-  'Source': { color: '#34d399', bg: 'rgba(52, 211, 153, 0.1)', border: 'rgba(52, 211, 153, 0.3)' },
-  'Employment Type': { color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.1)', border: 'rgba(245, 158, 11, 0.3)' },
-  'Category': { color: '#c084fc', bg: 'rgba(192, 132, 252, 0.1)', border: 'rgba(192, 132, 252, 0.3)' },
+  'TA Round': { color: '#38bdf8', rgb: '56, 189, 248', bg: 'rgba(56, 189, 248, 0.12)', border: 'rgba(56, 189, 248, 0.32)' },
+  '1st Round': { color: '#818cf8', rgb: '129, 140, 248', bg: 'rgba(129, 140, 248, 0.12)', border: 'rgba(129, 140, 248, 0.32)' },
+  '2nd Round': { color: '#a78bfa', rgb: '167, 139, 250', bg: 'rgba(167, 139, 250, 0.12)', border: 'rgba(167, 139, 250, 0.32)' },
+  '3rd Round': { color: '#f472b6', rgb: '244, 114, 182', bg: 'rgba(244, 114, 182, 0.12)', border: 'rgba(244, 114, 182, 0.32)' },
+  'Offers': { color: '#eab308', rgb: '234, 179, 8', bg: 'rgba(234, 179, 8, 0.12)', border: 'rgba(234, 179, 8, 0.32)' },
+  'Joining Stage': { color: '#10b981', rgb: '16, 185, 129', bg: 'rgba(16, 185, 129, 0.12)', border: 'rgba(16, 185, 129, 0.32)' },
+  'Channel': { color: '#38bdf8', rgb: '56, 189, 248', bg: 'rgba(56, 189, 248, 0.12)', border: 'rgba(56, 189, 248, 0.32)' },
+  'Source': { color: '#34d399', rgb: '52, 211, 153', bg: 'rgba(52, 211, 153, 0.12)', border: 'rgba(52, 211, 153, 0.32)' },
+  'Employment Type': { color: '#60a5fa', rgb: '96, 165, 250', bg: 'rgba(96, 165, 250, 0.12)', border: 'rgba(96, 165, 250, 0.32)' },
+  'Category': { color: '#c084fc', rgb: '192, 132, 252', bg: 'rgba(192, 132, 252, 0.12)', border: 'rgba(192, 132, 252, 0.32)' },
 };
+
+function MiniSparkline({ values = [], color = '#38bdf8', width = 66, height = 20 }) {
+  const nums = values.map((v) => Number(v) || 0);
+  const maxVal = Math.max(...nums, 0);
+  if (nums.length < 2 || maxVal === 0) {
+    return (
+      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ display: 'inline-block', verticalAlign: 'middle' }}>
+        <line x1="2" y1={height / 2} x2={width - 2} y2={height / 2} stroke="rgba(148, 163, 184, 0.25)" strokeWidth="1.2" strokeDasharray="2 2" />
+      </svg>
+    );
+  }
+  const minVal = Math.min(...nums);
+  const span = Math.max(1, maxVal - minVal);
+  const padX = 3;
+  const padY = 3;
+  const plotW = width - padX * 2;
+  const plotH = height - padY * 2;
+
+  const pts = nums.map((v, idx) => {
+    const x = padX + (idx / (nums.length - 1)) * plotW;
+    const y = padY + plotH - ((v - minVal) / span) * plotH;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+
+  const lastPt = pts[pts.length - 1].split(',');
+  return (
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ display: 'inline-block', verticalAlign: 'middle' }}>
+      <polyline
+        fill="none"
+        stroke={color}
+        strokeWidth="1.75"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        points={pts.join(' ')}
+      />
+      <circle cx={lastPt[0]} cy={lastPt[1]} r="2.2" fill={color} />
+    </svg>
+  );
+}
+
+function BifurcationDonut({ segments = [], total = 0 }) {
+  const size = 122;
+  const stroke = 14;
+  const r = (size - stroke) / 2;
+  const circ = 2 * Math.PI * r;
+  let offsetAcc = 0;
+
+  return (
+    <div style={{ position: 'relative', width: `${size}px`, height: `${size}px`, flexShrink: 0 }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: 'rotate(-90deg)', display: 'block' }}>
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="rgba(148, 163, 184, 0.14)"
+          strokeWidth={stroke}
+        />
+        {total > 0 &&
+          segments
+            .filter((s) => s.value > 0)
+            .map((seg) => {
+              const frac = seg.value / total;
+              const dashLen = Math.max(0, frac * circ - 1.5);
+              const dashOffset = -offsetAcc * circ;
+              offsetAcc += frac;
+              return (
+                <circle
+                  key={seg.key}
+                  cx={size / 2}
+                  cy={size / 2}
+                  r={r}
+                  fill="none"
+                  stroke={seg.color}
+                  strokeWidth={stroke}
+                  strokeDasharray={`${dashLen.toFixed(2)} ${circ.toFixed(2)}`}
+                  strokeDashoffset={dashOffset.toFixed(2)}
+                  strokeLinecap="butt"
+                />
+              );
+            })}
+      </svg>
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          pointerEvents: 'none',
+        }}
+      >
+        <strong style={{ fontSize: '21px', lineHeight: 1.05, fontVariantNumeric: 'tabular-nums', color: '#f8fafc' }}>
+          {fmt(total)}
+        </strong>
+        <span style={{ fontSize: '10.5px', color: '#94a3b8', fontWeight: 600, marginTop: '2px' }}>Joined</span>
+      </div>
+    </div>
+  );
+}
 
 function RecruitmentFunnelAndBifurcationSection({
   funnelAnalytics,
@@ -1925,7 +2026,21 @@ function RecruitmentFunnelAndBifurcationSection({
 }) {
   const [selectedRecruiter, setSelectedRecruiter] = useState('all');
   const [periodMode, setPeriodMode] = useState('fy26_27'); // 'fy26_27' | 'fy25_26' | 'all_from_jun25'
-  const [activeTab, setActiveTab] = useState('both'); // 'both' | 'funnel' | 'bifurcation'
+  const [viewMode, setViewMode] = useState('visual'); // 'visual' | 'table'
+  const [visualMonth, setVisualMonth] = useState('all'); // 'all' | 'YYYY-MM'
+  const [heatmapOn, setHeatmapOn] = useState(true);
+  const [showEmptyMonths, setShowEmptyMonths] = useState(false);
+
+  const [collapsedFunnel, setCollapsedFunnel] = useState({
+    '2nd Round': true,
+    '3rd Round': true,
+    'Offers': true,
+  });
+  const [collapsedBif, setCollapsedBif] = useState({
+    'Source': true,
+    'Employment Type': true,
+    'Category': true,
+  });
 
   const recruitersList = useMemo(() => {
     const raw = funnelAnalytics?.recruiters || [];
@@ -1947,34 +2062,60 @@ function RecruitmentFunnelAndBifurcationSection({
         return funnelAnalytics.byMonth || {};
       }
       return (funnelAnalytics.byRecruiter && funnelAnalytics.byRecruiter[selectedRecruiter]) || {};
-    } else {
-      if (selectedRecruiter === 'all') {
-        return (funnelAnalytics.byBu && funnelAnalytics.byBu[selectedBu]) || {};
-      }
-      return (
-        (funnelAnalytics.byBuAndRecruiter &&
-          funnelAnalytics.byBuAndRecruiter[selectedBu] &&
-          funnelAnalytics.byBuAndRecruiter[selectedBu][selectedRecruiter]) ||
-        {}
-      );
     }
+    if (selectedRecruiter === 'all') {
+      return (funnelAnalytics.byBu && funnelAnalytics.byBu[selectedBu]) || {};
+    }
+    return (
+      (funnelAnalytics.byBuAndRecruiter &&
+        funnelAnalytics.byBuAndRecruiter[selectedBu] &&
+        funnelAnalytics.byBuAndRecruiter[selectedBu][selectedRecruiter]) ||
+      {}
+    );
   }, [funnelAnalytics, selectedBu, selectedRecruiter]);
 
-  const displayedMonths = useMemo(() => {
-    if (periodMode === 'fy26_27') {
-      return generateMonthSequence('2026-04', '2027-03');
-    }
-    if (periodMode === 'fy25_26') {
-      return generateMonthSequence('2025-06', '2026-03');
-    }
+  const fullPeriodMonths = useMemo(() => {
+    if (periodMode === 'fy26_27') return generateMonthSequence('2026-04', '2027-03');
+    if (periodMode === 'fy25_26') return generateMonthSequence('2025-06', '2026-03');
     return generateMonthSequence('2025-06', '2027-03');
   }, [periodMode]);
 
+  const activeMonths = useMemo(() => {
+    let lastActiveIdx = -1;
+    for (let i = 0; i < fullPeriodMonths.length; i++) {
+      const mObj = activeMonthlyMap[fullPeriodMonths[i]];
+      if (mObj && ALL_FUNNEL_KEYS.some((k) => Number(mObj[k] || 0) > 0)) {
+        lastActiveIdx = i;
+      }
+    }
+    if (lastActiveIdx === -1) {
+      const currYm = todayIST().slice(0, 7);
+      const upToNow = fullPeriodMonths.filter((ym) => ym <= currYm);
+      return upToNow.length > 0 ? upToNow : fullPeriodMonths.slice(0, 6);
+    }
+    return fullPeriodMonths.slice(0, lastActiveIdx + 1);
+  }, [fullPeriodMonths, activeMonthlyMap]);
+
+  const displayedMonths = showEmptyMonths ? fullPeriodMonths : activeMonths;
+
+  useEffect(() => {
+    if (visualMonth !== 'all' && !activeMonths.includes(visualMonth)) {
+      setVisualMonth('all');
+    }
+  }, [activeMonths, visualMonth]);
+
   const ytdColumnLabel = useMemo(() => {
-    if (periodMode === 'fy26_27') return 'YTD (26–27)';
-    if (periodMode === 'fy25_26') return 'YTD (25–26)';
+    if (periodMode === 'fy26_27') return 'YTD';
+    if (periodMode === 'fy25_26') return 'FY 25–26';
     return 'Total';
   }, [periodMode]);
+
+  const periodTagLabel = useMemo(() => {
+    if (viewMode === 'visual' && visualMonth !== 'all') return formatYearMonth(visualMonth);
+    if (periodMode === 'fy26_27') return 'FY 2026–27 YTD';
+    if (periodMode === 'fy25_26') return 'FY 2025–26';
+    return 'Jun ’25 – Mar ’27';
+  }, [viewMode, visualMonth, periodMode]);
 
   const getCellVal = useCallback(
     (ym, metricKey) => {
@@ -1984,23 +2125,306 @@ function RecruitmentFunnelAndBifurcationSection({
     [activeMonthlyMap]
   );
 
-  const getRowYtd = useCallback(
-    (metricKey) => {
-      return displayedMonths.reduce((sum, ym) => sum + getCellVal(ym, metricKey), 0);
+  const getRowSum = useCallback(
+    (metricKey, monthsArr) => {
+      const list = monthsArr || displayedMonths;
+      return list.reduce((sum, ym) => sum + getCellVal(ym, metricKey), 0);
     },
     [displayedMonths, getCellVal]
   );
 
+  // Aggregated metrics for Visual View (either full period YTD or single selected month)
+  const visualTotals = useMemo(() => {
+    const scope = visualMonth === 'all' ? activeMonths : [visualMonth];
+    const totals = {};
+    ALL_FUNNEL_KEYS.forEach((k) => {
+      totals[k] = scope.reduce((s, ym) => s + getCellVal(ym, k), 0);
+    });
+    return totals;
+  }, [visualMonth, activeMonths, getCellVal]);
+
+  // Helper to format percentage safely
+  const fmtPct = (num, den) => {
+    if (!den || den <= 0) return '0.0%';
+    return `${((num / den) * 100).toFixed(1)}%`;
+  };
+
+  // Channel & Ref/External Share helpers
+  const computeChannelRefExtPct = (monthsArr) => {
+    const empRef = getRowSum('chEmpReferral', monthsArr);
+    const busRef = getRowSum('chBusReference', monthsArr);
+    const ext = getRowSum('chExternal', monthsArr);
+    const tot = getRowSum('chInternal', monthsArr) + getRowSum('chCampus', monthsArr) + empRef + busRef + ext;
+    return tot > 0 ? `${(((empRef + busRef + ext) / tot) * 100).toFixed(1)}%` : '—';
+  };
+
+  const visualScopeMonths = visualMonth === 'all' ? activeMonths : [visualMonth];
+  const refExtBannerPct =
+    viewMode === 'visual'
+      ? computeChannelRefExtPct(visualScopeMonths)
+      : computeChannelRefExtPct(displayedMonths);
+
+  // Funnel stages config for Visual View
+  const funnelVisualStages = useMemo(() => {
+    const t = visualTotals;
+    const maxVal = Math.max(1, t.tof || 0, t.taShortlist || 0, t.resumeShortlist || 0);
+    const barPct = (v) => (v > 0 ? Math.max(4, Math.min(100, Math.sqrt(v / maxVal) * 100)) : 0);
+
+    return [
+      {
+        key: 'tof',
+        label: 'ToF',
+        value: t.tof,
+        widthPct: barPct(t.tof),
+        gradient: 'linear-gradient(90deg, #0ea5e9 0%, #38bdf8 100%)',
+        color: '#38bdf8',
+        badgeBg: 'rgba(56, 189, 248, 0.16)',
+        convPct: null,
+        convTitle: 'Top of Funnel baseline',
+      },
+      {
+        key: 'taShortlist',
+        label: 'TA Shortlist',
+        value: t.taShortlist,
+        widthPct: barPct(t.taShortlist),
+        gradient: 'linear-gradient(90deg, #0284c7 0%, #38bdf8 100%)',
+        color: '#38bdf8',
+        badgeBg: 'rgba(56, 189, 248, 0.16)',
+        convPct: t.tof > 0 ? fmtPct(t.taShortlist, t.tof) : null,
+        convTitle: 'TA Shortlist / ToF',
+      },
+      {
+        key: 'resumeShortlist',
+        label: 'Resume Shortlist',
+        value: t.resumeShortlist,
+        widthPct: barPct(t.resumeShortlist),
+        gradient: 'linear-gradient(90deg, #0891b2 0%, #22d3ee 100%)',
+        color: '#22d3ee',
+        badgeBg: 'rgba(34, 211, 238, 0.16)',
+        convPct: t.taShortlist > 0 ? fmtPct(t.resumeShortlist, t.taShortlist) : null,
+        convTitle: 'Resume Shortlist / TA Shortlist',
+      },
+      {
+        key: 'r1Tof',
+        label: 'R1 Interview',
+        value: t.r1Tof,
+        widthPct: barPct(t.r1Tof),
+        gradient: 'linear-gradient(90deg, #6366f1 0%, #818cf8 100%)',
+        color: '#818cf8',
+        badgeBg: 'rgba(129, 140, 248, 0.18)',
+        convPct: t.resumeShortlist > 0 ? fmtPct(t.r1Tof, t.resumeShortlist) : null,
+        convTitle: 'R1 Interview ToF / Resume Shortlist',
+        inlineStats: [
+          { label: 'Shortlist', val: t.r1Shortlist },
+          { label: 'Reject', val: t.r1Reject },
+          { label: 'Not Rated', val: t.r1NotRated },
+        ],
+      },
+      {
+        key: 'r2Tof',
+        label: 'R2 Interview',
+        value: t.r2Tof,
+        widthPct: barPct(t.r2Tof),
+        gradient: 'linear-gradient(90deg, #7c3aed 0%, #a78bfa 100%)',
+        color: '#a78bfa',
+        badgeBg: 'rgba(167, 139, 250, 0.18)',
+        convPct: t.r1Tof > 0 ? fmtPct(t.r2Tof, t.r1Tof) : null,
+        convTitle: 'R2 Interview ToF / R1 Interview ToF',
+        inlineStats: [
+          { label: 'Shortlist', val: t.r2Shortlist },
+          { label: 'Reject', val: t.r2Reject },
+          { label: 'Not Rated', val: t.r2NotRated },
+        ],
+      },
+      {
+        key: 'r3Tof',
+        label: 'R3 Interview',
+        value: t.r3Tof,
+        widthPct: barPct(t.r3Tof),
+        gradient: 'linear-gradient(90deg, #db2777 0%, #f472b6 100%)',
+        color: '#f472b6',
+        badgeBg: 'rgba(244, 114, 182, 0.18)',
+        convPct: t.r2Tof > 0 ? fmtPct(t.r3Tof, t.r2Tof) : null,
+        convTitle: 'R3 Interview ToF / R2 Interview ToF',
+        inlineStats: [
+          { label: 'Shortlist', val: t.r3Shortlist },
+          { label: 'Reject', val: t.r3Reject },
+          { label: 'Not Rated', val: t.r3NotRated },
+        ],
+      },
+      {
+        key: 'offered',
+        label: 'Offered',
+        value: t.offered,
+        widthPct: barPct(t.offered),
+        gradient: 'linear-gradient(90deg, #ca8a04 0%, #facc15 100%)',
+        color: '#eab308',
+        badgeBg: 'rgba(234, 179, 8, 0.18)',
+        convPct: (t.r3Tof || t.r2Tof || t.r1Tof) > 0 ? fmtPct(t.offered, t.r3Tof || t.r2Tof || t.r1Tof) : null,
+        convTitle: t.r3Tof > 0 ? 'Offered / R3 Interview ToF' : 'Offered / Interviews',
+        inlineBadge:
+          t.offeredCurrentJoining > 0
+            ? { text: `Curr. Month Joining ${fmt(t.offeredCurrentJoining)}`, color: '#eab308', bg: 'rgba(234, 179, 8, 0.12)', border: 'rgba(234, 179, 8, 0.35)' }
+            : null,
+      },
+      {
+        key: 'joined',
+        label: 'Joined',
+        value: t.joined,
+        widthPct: barPct(t.joined),
+        gradient: 'linear-gradient(90deg, #059669 0%, #34d399 100%)',
+        color: '#10b981',
+        badgeBg: 'rgba(16, 185, 129, 0.18)',
+        convPct: t.offered > 0 ? fmtPct(t.joined, t.offered) : null,
+        convTitle: 'Joined / Offered',
+        inlineBadge:
+          t.offerDrop > 0
+            ? { text: `Offer Drop ${fmt(t.offerDrop)}`, color: '#f87171', bg: 'rgba(239, 68, 68, 0.12)', border: 'rgba(239, 68, 68, 0.4)' }
+            : null,
+      },
+    ];
+  }, [visualTotals]);
+
+  // Conversion summary KPIs for right panel
+  const conversionCards = useMemo(() => {
+    const t = visualTotals;
+    const totalNotRated = (t.r1NotRated || 0) + (t.r2NotRated || 0) + (t.r3NotRated || 0);
+
+    const resumeToR1Trend = activeMonths.map((ym) => {
+      const res = getCellVal(ym, 'resumeShortlist');
+      return res > 0 ? (getCellVal(ym, 'r1Tof') / res) * 100 : 0;
+    });
+    const r1ToOfferTrend = activeMonths.map((ym) => {
+      const r1 = getCellVal(ym, 'r1Tof');
+      return r1 > 0 ? (getCellVal(ym, 'offered') / r1) * 100 : 0;
+    });
+    const offerToJoinTrend = activeMonths.map((ym) => {
+      const off = getCellVal(ym, 'offered');
+      return off > 0 ? (getCellVal(ym, 'joined') / off) * 100 : 0;
+    });
+    const notRatedTrend = activeMonths.map(
+      (ym) => getCellVal(ym, 'r1NotRated') + getCellVal(ym, 'r2NotRated') + getCellVal(ym, 'r3NotRated')
+    );
+
+    return [
+      {
+        key: 'resToR1',
+        label: 'Resume to R1 Rate',
+        value: fmtPct(t.r1Tof, t.resumeShortlist),
+        sub: `${fmt(t.r1Tof)} of ${fmt(t.resumeShortlist)} shortlisted`,
+        color: '#22d3ee',
+        bg: 'linear-gradient(135deg, rgba(8, 145, 178, 0.16) 0%, rgba(15, 23, 42, 0.65) 100%)',
+        border: 'rgba(34, 211, 238, 0.32)',
+        trend: resumeToR1Trend,
+      },
+      {
+        key: 'r1ToOffer',
+        label: 'R1 to Offer Conversion',
+        value: fmtPct(t.offered, t.r1Tof),
+        sub: `${fmt(t.offered)} offers from ${fmt(t.r1Tof)} R1s`,
+        color: '#818cf8',
+        bg: 'linear-gradient(135deg, rgba(99, 102, 241, 0.16) 0%, rgba(15, 23, 42, 0.65) 100%)',
+        border: 'rgba(129, 140, 248, 0.32)',
+        trend: r1ToOfferTrend,
+      },
+      {
+        key: 'offerJoin',
+        label: 'Offer Acceptance / Join Rate',
+        value: fmtPct(t.joined, t.offered),
+        sub: `${fmt(t.joined)} joined · ${fmt(t.offerDrop)} dropped`,
+        color: '#10b981',
+        bg: 'linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, rgba(15, 23, 42, 0.65) 100%)',
+        border: 'rgba(16, 185, 129, 0.35)',
+        trend: offerToJoinTrend,
+      },
+      {
+        key: 'notRated',
+        label: 'R1–R3 Not Rated Backlog',
+        value: fmt(totalNotRated),
+        sub: `R1: ${fmt(t.r1NotRated)} · R2: ${fmt(t.r2NotRated)} · R3: ${fmt(t.r3NotRated)}`,
+        color: '#f59e0b',
+        bg: 'linear-gradient(135deg, rgba(245, 158, 11, 0.16) 0%, rgba(15, 23, 42, 0.65) 100%)',
+        border: 'rgba(245, 158, 11, 0.35)',
+        trend: notRatedTrend,
+      },
+    ];
+  }, [visualTotals, activeMonths, getCellVal]);
+
+  // Bifurcation visual card data
+  const bifVisualData = useMemo(() => {
+    const t = visualTotals;
+    const channelItems = [
+      { key: 'chInternal', label: 'Internal', value: t.chInternal || 0, color: '#3b82f6' },
+      { key: 'chCampus', label: 'Campus', value: t.chCampus || 0, color: '#06b6d4' },
+      { key: 'chEmpReferral', label: 'Employee Referral', value: t.chEmpReferral || 0, color: '#ec4899' },
+      { key: 'chBusReference', label: 'Business Reference', value: t.chBusReference || 0, color: '#f59e0b' },
+      { key: 'chExternal', label: 'External', value: t.chExternal || 0, color: '#10b981' },
+    ];
+    const channelTotal = channelItems.reduce((s, x) => s + x.value, 0);
+
+    const sourceItems = [
+      { key: 'srcNaukri', label: 'Naukri', value: t.srcNaukri || 0, color: '#38bdf8' },
+      { key: 'srcLinkedin', label: 'LinkedIn', value: t.srcLinkedin || 0, color: '#60a5fa' },
+      { key: 'srcIndeed', label: 'Indeed', value: t.srcIndeed || 0, color: '#818cf8' },
+      { key: 'srcOthers', label: 'Others', value: t.srcOthers || 0, color: '#34d399' },
+    ];
+    const sourceTotal = sourceItems.reduce((s, x) => s + x.value, 0);
+
+    const empItems = [
+      { key: 'empFulltime', label: 'Fulltime', value: t.empFulltime || 0, color: '#3b82f6' },
+      { key: 'empContract', label: 'Contract', value: t.empContract || 0, color: '#a855f7' },
+      { key: 'empIntern', label: 'Intern', value: t.empIntern || 0, color: '#ec4899' },
+    ];
+    const empTotal = empItems.reduce((s, x) => s + x.value, 0);
+
+    const catItems = [
+      { key: 'catA', label: 'Category A', value: t.catA || 0, color: '#a855f7' },
+      { key: 'catB', label: 'Category B', value: t.catB || 0, color: '#c084fc' },
+      { key: 'catC', label: 'Category C', value: t.catC || 0, color: '#818cf8' },
+    ];
+    const catTotal = catItems.reduce((s, x) => s + x.value, 0);
+
+    return {
+      channelItems,
+      channelTotal,
+      sourceItems,
+      sourceTotal,
+      empItems,
+      empTotal,
+      catItems,
+      catTotal,
+    };
+  }, [visualTotals]);
+
+  // Collapse / Expand all helpers for Monthly Table
+  const anyFunnelCollapsed = FUNNEL_STAGE_GROUPS.some((g) => collapsedFunnel[g.stage]);
+  const toggleAllFunnelRounds = () => {
+    if (anyFunnelCollapsed) {
+      setCollapsedFunnel({});
+    } else {
+      setCollapsedFunnel({ '2nd Round': true, '3rd Round': true, 'Offers': true });
+    }
+  };
+
+  const anyBifCollapsed = BIFURCATION_GROUPS.some((g) => collapsedBif[g.stage]);
+  const toggleAllBifGroups = () => {
+    if (anyBifCollapsed) {
+      setCollapsedBif({});
+    } else {
+      setCollapsedBif({ Source: true, 'Employment Type': true, Category: true });
+    }
+  };
+
   const cardBg = 'rgba(255, 255, 255, 0.03)';
-  const subCardBg = 'rgba(15, 23, 42, 0.55)';
+  const subCardBg = 'rgba(15, 23, 42, 0.58)';
   const borderColor = 'rgba(255, 255, 255, 0.1)';
   const rowBorder = '1px solid rgba(255, 255, 255, 0.055)';
   const textColor = '#f1f5f9';
-  const mutedColor = '#64748b';
+  const mutedColor = '#94a3b8';
   const stickyBg = '#0d1526';
-  const headerBg = 'rgba(30, 41, 59, 0.75)';
+  const headerBg = 'rgba(30, 41, 59, 0.78)';
 
-  const renderModernTable = (groups, title, subtitle) => (
+  const renderMonthlyFunnelTable = () => (
     <div
       style={{
         borderRadius: '12px',
@@ -2012,26 +2436,81 @@ function RecruitmentFunnelAndBifurcationSection({
     >
       <div
         style={{
-          padding: '14px 18px',
+          padding: '13px 18px',
           borderBottom: `1px solid ${borderColor}`,
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
-          gap: '8px',
+          gap: '10px',
           background: 'rgba(255,255,255,0.02)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 700, letterSpacing: '-0.01em' }}>{title}</h3>
-          {subtitle && (
-            <span style={{ fontSize: '12px', color: mutedColor, fontWeight: 500 }}>· {subtitle}</span>
-          )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 700, letterSpacing: '-0.01em' }}>
+            Stage-Wise Recruitment Funnel
+          </h3>
+          <span style={{ fontSize: '12px', color: mutedColor, fontWeight: 500 }}>
+            · TA Round, Interviews (R1–R3), Offers &amp; Joinings
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setShowEmptyMonths((p) => !p)}
+            style={{
+              padding: '5px 10px',
+              borderRadius: '7px',
+              border: `1px solid ${showEmptyMonths ? 'rgba(234, 179, 8, 0.5)' : borderColor}`,
+              background: showEmptyMonths ? 'rgba(234, 179, 8, 0.12)' : 'rgba(255,255,255,0.04)',
+              color: showEmptyMonths ? '#fde047' : mutedColor,
+              fontSize: '11.5px',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            {showEmptyMonths ? 'All Months' : 'Active Months'}
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleAllFunnelRounds}
+            style={{
+              padding: '5px 10px',
+              borderRadius: '7px',
+              border: `1px solid ${borderColor}`,
+              background: 'rgba(255,255,255,0.04)',
+              color: '#cbd5e1',
+              fontSize: '11.5px',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            {anyFunnelCollapsed ? 'Expand All Rounds' : 'Collapse Rounds'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setHeatmapOn((p) => !p)}
+            style={{
+              padding: '5px 10px',
+              borderRadius: '7px',
+              border: `1px solid ${heatmapOn ? 'rgba(56, 189, 248, 0.5)' : borderColor}`,
+              background: heatmapOn ? 'rgba(56, 189, 248, 0.14)' : 'rgba(255,255,255,0.04)',
+              color: heatmapOn ? '#38bdf8' : mutedColor,
+              fontSize: '11.5px',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Heatmap: {heatmapOn ? 'On' : 'Off'}
+          </button>
         </div>
       </div>
 
       <div className="table-scroll" style={{ width: '100%', maxWidth: '100%', overflowX: 'auto' }}>
-        <table className="sleek-funnel-table" style={{ minWidth: `${260 + displayedMonths.length * 74}px` }}>
+        <table className="sleek-funnel-table" style={{ minWidth: `${340 + displayedMonths.length * 72}px` }}>
           <thead>
             <tr>
               <th
@@ -2042,7 +2521,7 @@ function RecruitmentFunnelAndBifurcationSection({
                   left: 0,
                   zIndex: 3,
                   background: '#162033',
-                  minWidth: '215px',
+                  minWidth: '220px',
                 }}
               >
                 Stage / Metric
@@ -2052,131 +2531,494 @@ function RecruitmentFunnelAndBifurcationSection({
                   {formatYearMonth(ym)}
                 </th>
               ))}
-              <th style={{ textAlign: 'right', paddingRight: '18px', minWidth: '105px', color: '#38bdf8' }}>
-                {ytdColumnLabel}
-              </th>
+              <th style={{ textAlign: 'right', minWidth: '88px', color: '#38bdf8' }}>{ytdColumnLabel}</th>
+              <th style={{ textAlign: 'center', paddingRight: '16px', minWidth: '86px' }}>Trend</th>
             </tr>
           </thead>
           <tbody>
-            {groups.map((group) => {
+            {FUNNEL_STAGE_GROUPS.map((group) => {
               const accent = STAGE_ACCENTS[group.stage] || STAGE_ACCENTS['TA Round'];
+              const isCollapsed = Boolean(collapsedFunnel[group.stage]);
+              const primaryRow = group.rows[0];
+              const primaryVals = displayedMonths.map((ym) => getCellVal(ym, primaryRow.key));
+              const primaryYtd = primaryVals.reduce((a, b) => a + b, 0);
+
               return (
                 <Fragment key={group.stage}>
-                  <tr className="stage-band-row">
+                  <tr
+                    className="stage-band-row"
+                    onClick={() =>
+                      setCollapsedFunnel((prev) => ({
+                        ...prev,
+                        [group.stage]: !prev[group.stage],
+                      }))
+                    }
+                    style={{ cursor: 'pointer' }}
+                    title={isCollapsed ? `Expand ${group.stage}` : `Collapse ${group.stage}`}
+                  >
                     <td
                       style={{
                         position: 'sticky',
                         left: 0,
                         zIndex: 2,
-                        background: stickyBg,
-                        padding: '10px 14px 6px 18px',
-                        borderBottom: 'none',
+                        background: isCollapsed ? '#111b2e' : stickyBg,
+                        padding: isCollapsed ? '8px 14px 8px 18px' : '9px 14px 6px 18px',
+                        borderBottom: isCollapsed ? rowBorder : 'none',
+                        boxShadow: isCollapsed ? `inset 3px 0 0 ${accent.color}` : 'none',
                       }}
                     >
-                      <span
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '7px',
-                          padding: '3px 10px',
-                          borderRadius: '999px',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          textTransform: 'uppercase',
-                          letterSpacing: '0.05em',
-                          color: accent.color,
-                          background: accent.bg,
-                          border: `1px solid ${accent.border}`,
-                        }}
-                      >
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontSize: '10px', color: mutedColor, width: '10px' }}>
+                          {isCollapsed ? '▶' : '▼'}
+                        </span>
                         <span
                           style={{
-                            width: '6px',
-                            height: '6px',
-                            borderRadius: '50%',
-                            background: accent.color,
-                            display: 'inline-block',
-                          }}
-                        />
-                        {group.headerBanner ? `${group.headerBanner} · ${group.stage}` : group.stage}
-                      </span>
-                    </td>
-                    <td
-                      colSpan={displayedMonths.length + 1}
-                      style={{ background: stickyBg, borderBottom: 'none', padding: 0 }}
-                    />
-                  </tr>
-
-                  {group.rows.map((row, rIdx) => {
-                    const ytdVal = getRowYtd(row.key);
-                    const isPrimaryRow = rIdx === 0 && group.rows.length > 1;
-                    return (
-                      <tr key={row.key} className="sleek-metric-row">
-                        <td
-                          style={{
-                            position: 'sticky',
-                            left: 0,
-                            zIndex: 1,
-                            background: stickyBg,
-                            paddingLeft: '28px',
-                            fontWeight: isPrimaryRow ? 600 : 500,
-                            color: isPrimaryRow ? textColor : '#cbd5e1',
-                            boxShadow: `inset 3px 0 0 ${accent.color}`,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '2px 9px',
+                            borderRadius: '999px',
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.05em',
+                            color: accent.color,
+                            background: accent.bg,
+                            border: `1px solid ${accent.border}`,
                           }}
                         >
-                          {row.label}
+                          <span
+                            style={{
+                              width: '5px',
+                              height: '5px',
+                              borderRadius: '50%',
+                              background: accent.color,
+                              display: 'inline-block',
+                            }}
+                          />
+                          {group.stage}
+                        </span>
+                        {isCollapsed && (
+                          <span style={{ fontSize: '11.5px', color: mutedColor, fontWeight: 500 }}>
+                            ({primaryRow.label})
+                          </span>
+                        )}
+                      </div>
+                    </td>
+
+                    {isCollapsed ? (
+                      <>
+                        {primaryVals.map((v, i) => (
+                          <td
+                            key={displayedMonths[i]}
+                            style={{
+                              textAlign: 'right',
+                              fontVariantNumeric: 'tabular-nums',
+                              background: 'rgba(255,255,255,0.015)',
+                              color: v === 0 ? mutedColor : '#cbd5e1',
+                              opacity: v === 0 ? 0.35 : 0.95,
+                              fontWeight: 600,
+                            }}
+                          >
+                            {v === 0 ? '—' : fmt(v)}
+                          </td>
+                        ))}
+                        <td style={{ textAlign: 'right', background: 'rgba(255,255,255,0.015)' }}>
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              minWidth: '46px',
+                              textAlign: 'right',
+                              padding: '2px 8px',
+                              borderRadius: '6px',
+                              fontVariantNumeric: 'tabular-nums',
+                              fontWeight: 700,
+                              fontSize: '12px',
+                              background: primaryYtd > 0 ? accent.bg : 'transparent',
+                              color: primaryYtd > 0 ? accent.color : mutedColor,
+                            }}
+                          >
+                            {primaryYtd === 0 ? '—' : fmt(primaryYtd)}
+                          </span>
                         </td>
-                        {displayedMonths.map((ym) => {
-                          const v = getCellVal(ym, row.key);
-                          return (
+                        <td style={{ textAlign: 'center', paddingRight: '16px', background: 'rgba(255,255,255,0.015)' }}>
+                          <MiniSparkline values={primaryVals} color={accent.color} />
+                        </td>
+                      </>
+                    ) : (
+                      <td
+                        colSpan={displayedMonths.length + 2}
+                        style={{ background: stickyBg, borderBottom: 'none', padding: 0 }}
+                      />
+                    )}
+                  </tr>
+
+                  {!isCollapsed &&
+                    group.rows.map((row, rIdx) => {
+                      const rowVals = displayedMonths.map((ym) => getCellVal(ym, row.key));
+                      const rowMax = Math.max(...rowVals, 0);
+                      const ytdVal = rowVals.reduce((a, b) => a + b, 0);
+                      const isPrimaryRow = rIdx === 0 && group.rows.length > 1;
+
+                      return (
+                        <tr key={row.key} className="sleek-metric-row">
+                          <td
+                            style={{
+                              position: 'sticky',
+                              left: 0,
+                              zIndex: 1,
+                              background: stickyBg,
+                              paddingLeft: '28px',
+                              fontWeight: isPrimaryRow ? 600 : 500,
+                              color: isPrimaryRow ? textColor : '#cbd5e1',
+                              boxShadow: `inset 3px 0 0 ${accent.color}`,
+                            }}
+                          >
+                            {row.label}
+                          </td>
+                          {rowVals.map((v, idx) => {
+                            const intensity = heatmapOn && rowMax > 0 && v > 0 ? 0.06 + (v / rowMax) * 0.24 : 0;
+                            return (
+                              <td
+                                key={displayedMonths[idx]}
+                                style={{
+                                  textAlign: 'right',
+                                  fontVariantNumeric: 'tabular-nums',
+                                  color: v === 0 ? mutedColor : textColor,
+                                  opacity: v === 0 ? 0.35 : 1,
+                                  fontWeight: v > 0 ? (isPrimaryRow ? 600 : 500) : 400,
+                                  background: intensity > 0 ? `rgba(${accent.rgb}, ${intensity.toFixed(2)})` : 'transparent',
+                                }}
+                              >
+                                {v === 0 ? '—' : fmt(v)}
+                              </td>
+                            );
+                          })}
+                          <td style={{ textAlign: 'right' }}>
+                            <span
+                              style={{
+                                display: 'inline-block',
+                                minWidth: '46px',
+                                textAlign: 'right',
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                fontVariantNumeric: 'tabular-nums',
+                                fontWeight: 700,
+                                fontSize: '12px',
+                                background: ytdVal > 0 ? accent.bg : 'transparent',
+                                color: ytdVal > 0 ? accent.color : mutedColor,
+                                opacity: ytdVal === 0 ? 0.4 : 1,
+                              }}
+                            >
+                              {ytdVal === 0 ? '—' : fmt(ytdVal)}
+                            </span>
+                          </td>
+                          <td style={{ textAlign: 'center', paddingRight: '16px' }}>
+                            <MiniSparkline values={rowVals} color={accent.color} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+
+  const renderMonthlyBifurcationTable = () => (
+    <div
+      style={{
+        borderRadius: '12px',
+        background: subCardBg,
+        border: `1px solid ${borderColor}`,
+        overflow: 'hidden',
+      }}
+    >
+      <div
+        style={{
+          padding: '13px 18px',
+          borderBottom: `1px solid ${borderColor}`,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '10px',
+          background: 'rgba(255,255,255,0.02)',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 700, letterSpacing: '-0.01em' }}>
+            Joining Bifurcation
+          </h3>
+          <span style={{ fontSize: '12px', color: mutedColor, fontWeight: 500 }}>
+            · Channel, Internal Source, Employment Type &amp; Role Category
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span
+            style={{
+              padding: '4px 11px',
+              borderRadius: '999px',
+              fontSize: '11.5px',
+              fontWeight: 700,
+              color: '#eab308',
+              background: 'rgba(234, 179, 8, 0.12)',
+              border: '1px solid rgba(234, 179, 8, 0.42)',
+            }}
+          >
+            Ref. &amp; External Share: {refExtBannerPct}
+          </span>
+          <button
+            type="button"
+            onClick={toggleAllBifGroups}
+            style={{
+              padding: '5px 10px',
+              borderRadius: '7px',
+              border: `1px solid ${borderColor}`,
+              background: 'rgba(255,255,255,0.04)',
+              color: '#cbd5e1',
+              fontSize: '11.5px',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            {anyBifCollapsed ? 'Expand All Groups' : 'Collapse Lower Groups'}
+          </button>
+        </div>
+      </div>
+
+      <div className="table-scroll" style={{ width: '100%', maxWidth: '100%', overflowX: 'auto' }}>
+        <table className="sleek-funnel-table" style={{ minWidth: `${340 + displayedMonths.length * 72}px` }}>
+          <thead>
+            <tr>
+              <th
+                style={{
+                  textAlign: 'left',
+                  paddingLeft: '18px',
+                  position: 'sticky',
+                  left: 0,
+                  zIndex: 3,
+                  background: '#162033',
+                  minWidth: '220px',
+                }}
+              >
+                Metric / Channel
+              </th>
+              {displayedMonths.map((ym) => (
+                <th key={ym} style={{ textAlign: 'right' }}>
+                  {formatYearMonth(ym)}
+                </th>
+              ))}
+              <th style={{ textAlign: 'right', minWidth: '88px', color: '#38bdf8' }}>{ytdColumnLabel}</th>
+              <th style={{ textAlign: 'right', paddingRight: '18px', minWidth: '82px' }}>Share %</th>
+            </tr>
+          </thead>
+          <tbody>
+            {BIFURCATION_GROUPS.map((group) => {
+              const accent = STAGE_ACCENTS[group.stage] || STAGE_ACCENTS['Channel'];
+              const isCollapsed = Boolean(collapsedBif[group.stage]);
+              const groupYtdTotal = group.rows.reduce((sum, r) => sum + getRowSum(r.key), 0);
+
+              return (
+                <Fragment key={group.stage}>
+                  <tr
+                    className="stage-band-row"
+                    onClick={() =>
+                      setCollapsedBif((prev) => ({
+                        ...prev,
+                        [group.stage]: !prev[group.stage],
+                      }))
+                    }
+                    style={{ cursor: 'pointer' }}
+                    title={isCollapsed ? `Expand ${group.stage}` : `Collapse ${group.stage}`}
+                  >
+                    <td
+                      style={{
+                        position: 'sticky',
+                        left: 0,
+                        zIndex: 2,
+                        background: isCollapsed ? '#111b2e' : stickyBg,
+                        padding: isCollapsed ? '8px 14px 8px 18px' : '9px 14px 6px 18px',
+                        borderBottom: isCollapsed ? rowBorder : 'none',
+                        boxShadow: isCollapsed ? `inset 3px 0 0 ${accent.color}` : 'none',
+                      }}
+                    >
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontSize: '10px', color: mutedColor, width: '10px' }}>
+                          {isCollapsed ? '▶' : '▼'}
+                        </span>
+                        <span
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '6px',
+                            padding: '2px 9px',
+                            borderRadius: '999px',
+                            fontSize: '10.5px',
+                            fontWeight: 700,
+                            textTransform: 'uppercase',
+                            letterSpacing: '0.05em',
+                            color: accent.color,
+                            background: accent.bg,
+                            border: `1px solid ${accent.border}`,
+                          }}
+                        >
+                          <span
+                            style={{
+                              width: '5px',
+                              height: '5px',
+                              borderRadius: '50%',
+                              background: accent.color,
+                              display: 'inline-block',
+                            }}
+                          />
+                          {group.stage === 'Source' ? 'Internal Source' : group.stage}
+                        </span>
+                      </div>
+                    </td>
+
+                    {isCollapsed ? (
+                      <td
+                        colSpan={displayedMonths.length + 2}
+                        style={{
+                          background: 'rgba(255,255,255,0.015)',
+                          padding: '8px 18px 8px 8px',
+                          borderBottom: rowBorder,
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '12px',
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                            {group.rows.map((r) => {
+                              const rSum = getRowSum(r.key);
+                              const share = groupYtdTotal > 0 ? Math.round((rSum / groupYtdTotal) * 100) : 0;
+                              return (
+                                <span
+                                  key={r.key}
+                                  style={{
+                                    padding: '2px 8px',
+                                    borderRadius: '6px',
+                                    fontSize: '11.5px',
+                                    background: 'rgba(255,255,255,0.045)',
+                                    border: `1px solid ${borderColor}`,
+                                    color: '#cbd5e1',
+                                    fontVariantNumeric: 'tabular-nums',
+                                  }}
+                                >
+                                  {group.stage === 'Category' ? `Cat ${r.label}` : r.label}:{' '}
+                                  <strong style={{ color: '#f8fafc' }}>{fmt(rSum)}</strong>{' '}
+                                  <span style={{ color: mutedColor }}>({share}%)</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                          <span style={{ fontSize: '11.5px', color: accent.color, fontWeight: 700 }}>
+                            Total: {fmt(groupYtdTotal)}
+                          </span>
+                        </div>
+                      </td>
+                    ) : (
+                      <td
+                        colSpan={displayedMonths.length + 2}
+                        style={{ background: stickyBg, borderBottom: 'none', padding: 0 }}
+                      />
+                    )}
+                  </tr>
+
+                  {!isCollapsed &&
+                    group.rows.map((row) => {
+                      const rowVals = displayedMonths.map((ym) => getCellVal(ym, row.key));
+                      const ytdVal = rowVals.reduce((a, b) => a + b, 0);
+                      const shareStr = groupYtdTotal > 0 ? `${((ytdVal / groupYtdTotal) * 100).toFixed(1)}%` : '—';
+
+                      return (
+                        <tr key={row.key} className="sleek-metric-row">
+                          <td
+                            style={{
+                              position: 'sticky',
+                              left: 0,
+                              zIndex: 1,
+                              background: stickyBg,
+                              paddingLeft: '28px',
+                              fontWeight: 500,
+                              color: '#cbd5e1',
+                              boxShadow: `inset 3px 0 0 ${accent.color}`,
+                            }}
+                          >
+                            {group.stage === 'Category' ? `Category ${row.label}` : row.label}
+                          </td>
+                          {rowVals.map((v, idx) => (
                             <td
-                              key={ym}
+                              key={displayedMonths[idx]}
                               style={{
                                 textAlign: 'right',
                                 fontVariantNumeric: 'tabular-nums',
                                 color: v === 0 ? mutedColor : textColor,
-                                opacity: v === 0 ? 0.38 : 1,
-                                fontWeight: v > 0 ? (isPrimaryRow ? 600 : 500) : 400,
+                                opacity: v === 0 ? 0.35 : 1,
+                                fontWeight: v > 0 ? 500 : 400,
                               }}
                             >
                               {v === 0 ? '—' : fmt(v)}
                             </td>
-                          );
-                        })}
-                        <td style={{ textAlign: 'right', paddingRight: '18px' }}>
-                          <span
+                          ))}
+                          <td style={{ textAlign: 'right' }}>
+                            <span
+                              style={{
+                                display: 'inline-block',
+                                minWidth: '46px',
+                                textAlign: 'right',
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                fontVariantNumeric: 'tabular-nums',
+                                fontWeight: 700,
+                                fontSize: '12px',
+                                background: ytdVal > 0 ? accent.bg : 'transparent',
+                                color: ytdVal > 0 ? accent.color : mutedColor,
+                                opacity: ytdVal === 0 ? 0.4 : 1,
+                              }}
+                            >
+                              {ytdVal === 0 ? '—' : fmt(ytdVal)}
+                            </span>
+                          </td>
+                          <td
                             style={{
-                              display: 'inline-block',
-                              minWidth: '48px',
                               textAlign: 'right',
-                              padding: '2px 9px',
-                              borderRadius: '6px',
+                              paddingRight: '18px',
                               fontVariantNumeric: 'tabular-nums',
-                              fontWeight: 700,
-                              fontSize: '12.5px',
-                              background: ytdVal > 0 ? accent.bg : 'transparent',
-                              color: ytdVal > 0 ? accent.color : mutedColor,
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              color: ytdVal > 0 ? '#cbd5e1' : mutedColor,
                               opacity: ytdVal === 0 ? 0.4 : 1,
                             }}
                           >
-                            {ytdVal === 0 ? '—' : fmt(ytdVal)}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                            {shareStr}
+                          </td>
+                        </tr>
+                      );
+                    })}
 
-                  {group.showNonInternalPctRow && (
+                  {!isCollapsed && group.showNonInternalPctRow && (
                     <tr className="sleek-pct-row">
                       <td
                         style={{
                           position: 'sticky',
                           left: 0,
                           zIndex: 1,
-                          background: '#181926',
+                          background: '#1c1b18',
                           paddingLeft: '28px',
                           fontWeight: 700,
-                          fontSize: '11.5px',
+                          fontSize: '12px',
                           color: '#eab308',
                           boxShadow: 'inset 3px 0 0 #eab308',
                         }}
@@ -2200,11 +3042,11 @@ function RecruitmentFunnelAndBifurcationSection({
                             style={{
                               textAlign: 'right',
                               fontVariantNumeric: 'tabular-nums',
-                              fontSize: '11.5px',
+                              fontSize: '12px',
                               fontWeight: 700,
                               color: totJoin > 0 ? '#eab308' : mutedColor,
                               opacity: totJoin > 0 ? 1 : 0.35,
-                              background: 'rgba(234, 179, 8, 0.06)',
+                              background: 'rgba(234, 179, 8, 0.08)',
                             }}
                           >
                             {pctVal}
@@ -2214,26 +3056,27 @@ function RecruitmentFunnelAndBifurcationSection({
                       <td
                         style={{
                           textAlign: 'right',
+                          fontVariantNumeric: 'tabular-nums',
+                          fontSize: '12px',
+                          fontWeight: 800,
+                          color: '#eab308',
+                          background: 'rgba(234, 179, 8, 0.12)',
+                        }}
+                      >
+                        {computeChannelRefExtPct(displayedMonths)}
+                      </td>
+                      <td
+                        style={{
+                          textAlign: 'right',
                           paddingRight: '18px',
                           fontVariantNumeric: 'tabular-nums',
                           fontSize: '12px',
                           fontWeight: 800,
                           color: '#eab308',
-                          background: 'rgba(234, 179, 8, 0.06)',
+                          background: 'rgba(234, 179, 8, 0.12)',
                         }}
                       >
-                        {(() => {
-                          const empRef = getRowYtd('chEmpReferral');
-                          const busRef = getRowYtd('chBusReference');
-                          const ext = getRowYtd('chExternal');
-                          const totJoin =
-                            getRowYtd('chInternal') +
-                            getRowYtd('chCampus') +
-                            empRef +
-                            busRef +
-                            ext;
-                          return totJoin > 0 ? `${(((empRef + busRef + ext) / totJoin) * 100).toFixed(1)}%` : '—';
-                        })()}
+                        {computeChannelRefExtPct(displayedMonths)}
                       </td>
                     </tr>
                   )}
@@ -2277,21 +3120,48 @@ function RecruitmentFunnelAndBifurcationSection({
           font-size: 11px;
           text-transform: uppercase;
           letter-spacing: 0.05em;
-          padding: 11px 12px;
+          padding: 10px 12px;
           border-bottom: 1px solid ${borderColor};
           white-space: nowrap;
         }
         .sleek-funnel-table tbody td {
-          padding: 8px 12px;
+          padding: 7.5px 12px;
           border-bottom: ${rowBorder};
           white-space: nowrap;
           transition: background 0.12s ease;
         }
         .sleek-metric-row:hover td {
-          background: rgba(56, 189, 248, 0.06) !important;
+          background: rgba(56, 189, 248, 0.07) !important;
+        }
+        .funnel-visual-top {
+          display: grid;
+          grid-template-columns: minmax(0, 1.85fr) minmax(290px, 1fr);
+          gap: 18px;
+          margin-bottom: 22px;
+        }
+        .bifurcation-card-grid {
+          display: grid;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          gap: 14px;
+        }
+        @media (max-width: 1180px) {
+          .bifurcation-card-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+          }
+        }
+        @media (max-width: 1024px) {
+          .funnel-visual-top {
+            grid-template-columns: minmax(0, 1fr);
+          }
+        }
+        @media (max-width: 640px) {
+          .bifurcation-card-grid {
+            grid-template-columns: minmax(0, 1fr);
+          }
         }
       `}</style>
 
+      {/* Header & Controls */}
       <div
         style={{
           display: 'flex',
@@ -2303,44 +3173,48 @@ function RecruitmentFunnelAndBifurcationSection({
         }}
       >
         <div>
-          <p className="kicker" style={{ marginBottom: '3px' }}>End-to-End Conversion & Joining Split</p>
+          <p className="kicker" style={{ marginBottom: '3px' }}>End-to-End Conversion &amp; Joining Split</p>
           <h2 style={{ margin: 0, fontSize: '21px', letterSpacing: '-0.02em' }}>
             Stage-Wise Recruitment Funnel &amp; Joining Bifurcation
           </h2>
           <p className="muted" style={{ margin: '4px 0 0', fontSize: '12.5px' }}>
             {selectedBu === 'all' ? 'All Business Units' : selectedBu} ·{' '}
-            {selectedRecruiter === 'all' ? 'All Recruiters' : `Recruiter: ${selectedRecruiter}`} · Data from June 2025
+            {selectedRecruiter === 'all' ? 'All Recruiters' : `Recruiter: ${selectedRecruiter}`} · {periodTagLabel}
           </p>
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
+          {/* Visual View | Monthly Table Switcher */}
           <div
+            role="tablist"
+            aria-label="Funnel display view"
             style={{
               display: 'inline-flex',
               padding: '3px',
-              borderRadius: '8px',
+              borderRadius: '9px',
               background: 'rgba(255,255,255,0.06)',
               border: `1px solid ${borderColor}`,
             }}
           >
             {[
-              { id: 'both', label: 'Both' },
-              { id: 'funnel', label: 'Funnel' },
-              { id: 'bifurcation', label: 'Bifurcation' },
+              { id: 'visual', label: 'Visual View' },
+              { id: 'table', label: 'Monthly Table' },
             ].map((t) => (
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setActiveTab(t.id)}
+                role="tab"
+                aria-selected={viewMode === t.id}
+                onClick={() => setViewMode(t.id)}
                 style={{
-                  padding: '5px 11px',
+                  padding: '6px 13px',
                   borderRadius: '6px',
                   border: 'none',
-                  fontSize: '12px',
-                  fontWeight: 600,
+                  fontSize: '12.5px',
+                  fontWeight: 700,
                   cursor: 'pointer',
-                  background: activeTab === t.id ? '#059669' : 'transparent',
-                  color: activeTab === t.id ? '#ffffff' : 'inherit',
+                  background: viewMode === t.id ? '#059669' : 'transparent',
+                  color: viewMode === t.id ? '#ffffff' : '#cbd5e1',
                   transition: 'all 0.15s ease',
                 }}
               >
@@ -2401,22 +3275,528 @@ function RecruitmentFunnelAndBifurcationSection({
               All Months (Jun ’25 – Mar ’27)
             </option>
           </select>
+
+          {viewMode === 'visual' && activeMonths.length > 0 && (
+            <select
+              value={visualMonth}
+              onChange={(e) => setVisualMonth(e.target.value)}
+              aria-label="Select Month for Visual View"
+              style={{
+                height: '38px',
+                padding: '0 12px',
+                borderRadius: '8px',
+                background: 'rgba(255,255,255,0.06)',
+                color: 'inherit',
+                border: `1px solid ${borderColor}`,
+                fontWeight: 600,
+                fontSize: '12.5px',
+                cursor: 'pointer',
+              }}
+            >
+              <option value="all" style={{ background: '#0f172a', color: '#fff' }}>
+                Period: Full YTD
+              </option>
+              {[...activeMonths].reverse().map((ym) => (
+                <option key={ym} value={ym} style={{ background: '#0f172a', color: '#fff' }}>
+                  Month: {formatYearMonth(ym)}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </div>
 
-      {(activeTab === 'both' || activeTab === 'funnel') &&
-        renderModernTable(
-          FUNNEL_STAGE_GROUPS,
-          'Stage-Wise Recruitment Funnel',
-          'TA Round, Interviews (R1–R3), Offers & Joinings'
-        )}
+      {viewMode === 'visual' ? (
+        <>
+          {/* Top Visual Grid: Horizontal Funnel + Conversion Summary */}
+          <div className="funnel-visual-top">
+            {/* Left Card: Horizontal Stage Funnel */}
+            <div
+              style={{
+                borderRadius: '12px',
+                background: subCardBg,
+                border: `1px solid ${borderColor}`,
+                padding: '18px 20px',
+                minWidth: 0,
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'baseline',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                  marginBottom: '16px',
+                  paddingBottom: '12px',
+                  borderBottom: `1px solid ${borderColor}`,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 700 }}>
+                    Stage-Wise Recruitment Funnel
+                  </h3>
+                  <span style={{ fontSize: '12px', color: mutedColor }}>
+                    · TA Round, Interviews (R1–R3), Offers &amp; Joinings
+                  </span>
+                </div>
+                <span style={{ fontSize: '11px', color: mutedColor }}>
+                  Step % = conversion from previous stage
+                </span>
+              </div>
 
-      {(activeTab === 'both' || activeTab === 'bifurcation') &&
-        renderModernTable(
-          BIFURCATION_GROUPS,
-          'Joining Bifurcation',
-          'Channel, Internal Source, Employment Type & Category'
-        )}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {funnelVisualStages.map((stage) => (
+                  <div
+                    key={stage.key}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '124px minmax(0, 1fr) 136px',
+                      alignItems: 'center',
+                      gap: '12px',
+                    }}
+                  >
+                    <span
+                      style={{
+                        textAlign: 'right',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        color: '#cbd5e1',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {stage.label}
+                    </span>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                      <div
+                        style={{
+                          flex: stage.inlineStats || stage.inlineBadge ? '0 1 auto' : '1 1 auto',
+                          width: stage.inlineStats || stage.inlineBadge ? `${Math.max(stage.widthPct, 4)}%` : '100%',
+                          maxWidth: stage.inlineStats || stage.inlineBadge ? '52%' : '100%',
+                          minWidth: stage.value > 0 ? '10px' : '0px',
+                          height: '22px',
+                          borderRadius: '6px',
+                          background: stage.inlineStats || stage.inlineBadge ? stage.gradient : 'rgba(255,255,255,0.04)',
+                          overflow: 'hidden',
+                          position: 'relative',
+                        }}
+                      >
+                        {!(stage.inlineStats || stage.inlineBadge) && (
+                          <div
+                            style={{
+                              width: `${stage.widthPct}%`,
+                              height: '100%',
+                              borderRadius: '6px',
+                              background: stage.gradient,
+                              transition: 'width 0.3s ease',
+                            }}
+                          />
+                        )}
+                      </div>
+
+                      {stage.inlineStats && (
+                        <div
+                          style={{
+                            display: 'inline-flex',
+                            flexWrap: 'wrap',
+                            alignItems: 'center',
+                            gap: '8px',
+                            padding: '3px 9px',
+                            borderRadius: '6px',
+                            background: 'rgba(255, 255, 255, 0.035)',
+                            border: `1px solid ${borderColor}`,
+                            fontSize: '11px',
+                            color: mutedColor,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {stage.inlineStats.map((st, sIdx) => (
+                            <span key={st.label}>
+                              {sIdx > 0 && <span style={{ marginRight: '8px', opacity: 0.4 }}>·</span>}
+                              {st.label}{' '}
+                              <strong style={{ color: '#e2e8f0', fontVariantNumeric: 'tabular-nums' }}>
+                                {fmt(st.val)}
+                              </strong>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {stage.inlineBadge && (
+                        <span
+                          style={{
+                            padding: '3px 9px',
+                            borderRadius: '6px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            color: stage.inlineBadge.color,
+                            background: stage.inlineBadge.bg,
+                            border: `1px solid ${stage.inlineBadge.border}`,
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {stage.inlineBadge.text}
+                        </span>
+                      )}
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'flex-end',
+                        gap: '8px',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      <strong
+                        style={{
+                          fontSize: '14px',
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                          color: '#f8fafc',
+                        }}
+                      >
+                        {fmt(stage.value)}
+                      </strong>
+                      {stage.convPct ? (
+                        <span
+                          title={stage.convTitle}
+                          style={{
+                            minWidth: '50px',
+                            textAlign: 'center',
+                            padding: '2px 7px',
+                            borderRadius: '999px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                            color: stage.color,
+                            background: stage.badgeBg,
+                          }}
+                        >
+                          {stage.convPct}
+                        </span>
+                      ) : (
+                        <span style={{ minWidth: '50px' }} />
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Right Card: Conversion Summary */}
+            <div
+              style={{
+                borderRadius: '12px',
+                background: subCardBg,
+                border: `1px solid ${borderColor}`,
+                padding: '18px 20px',
+                display: 'flex',
+                flexDirection: 'column',
+                minWidth: 0,
+              }}
+            >
+              <div
+                style={{
+                  marginBottom: '14px',
+                  paddingBottom: '12px',
+                  borderBottom: `1px solid ${borderColor}`,
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                }}
+              >
+                <h3 style={{ margin: 0, fontSize: '15.5px', fontWeight: 700 }}>Conversion Summary</h3>
+                <span style={{ fontSize: '11px', color: mutedColor }}>{periodTagLabel}</span>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '11px', flex: 1, justifyContent: 'space-between' }}>
+                {conversionCards.map((c) => (
+                  <div
+                    key={c.key}
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: '10px',
+                      background: c.bg,
+                      border: `1px solid ${c.border}`,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '13px', fontWeight: 600, color: '#f1f5f9' }}>{c.label}</div>
+                      <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '3px' }}>{c.sub}</div>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px', flexShrink: 0 }}>
+                      <span
+                        style={{
+                          padding: '3px 10px',
+                          borderRadius: '999px',
+                          fontSize: '13.5px',
+                          fontWeight: 800,
+                          fontVariantNumeric: 'tabular-nums',
+                          color: '#0f172a',
+                          background: c.color,
+                        }}
+                      >
+                        {c.value}
+                      </span>
+                      <MiniSparkline values={c.trend} color={c.color} width={64} height={16} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Visual Row: Joining Bifurcation 4-Card Grid */}
+          <div>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '10px',
+                marginBottom: '12px',
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700 }}>Joining Bifurcation</h3>
+              <span
+                style={{
+                  padding: '4px 12px',
+                  borderRadius: '999px',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  color: '#eab308',
+                  background: 'rgba(234, 179, 8, 0.12)',
+                  border: '1px solid rgba(234, 179, 8, 0.45)',
+                }}
+              >
+                Ref. &amp; External Share: {refExtBannerPct}
+              </span>
+            </div>
+
+            <div className="bifurcation-card-grid">
+              {/* Card 1: By Channel (Donut) */}
+              <div
+                style={{
+                  padding: '16px',
+                  borderRadius: '12px',
+                  background: subCardBg,
+                  border: `1px solid ${borderColor}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
+                <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#f1f5f9' }}>By Channel</h4>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flex: 1 }}>
+                  <BifurcationDonut
+                    segments={bifVisualData.channelItems}
+                    total={bifVisualData.channelTotal}
+                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1, minWidth: 0 }}>
+                    {bifVisualData.channelItems.map((item) => (
+                      <div
+                        key={item.key}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '6px',
+                          fontSize: '11.5px',
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                          <span
+                            style={{
+                              width: '7px',
+                              height: '7px',
+                              borderRadius: '50%',
+                              background: item.color,
+                              flexShrink: 0,
+                            }}
+                          />
+                          <span
+                            style={{
+                              color: '#cbd5e1',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {item.label}
+                          </span>
+                        </span>
+                        <strong style={{ color: '#f8fafc', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+                          {fmt(item.value)}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 2: Internal Source */}
+              <div
+                style={{
+                  padding: '16px',
+                  borderRadius: '12px',
+                  background: subCardBg,
+                  border: `1px solid ${borderColor}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#f1f5f9' }}>Internal Source</h4>
+                  <span style={{ fontSize: '11.5px', color: mutedColor, fontWeight: 600 }}>
+                    {fmt(bifVisualData.sourceTotal)} total
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, justifyContent: 'center' }}>
+                  {bifVisualData.sourceItems.map((item) => {
+                    const share = bifVisualData.sourceTotal > 0 ? (item.value / bifVisualData.sourceTotal) * 100 : 0;
+                    return (
+                      <div key={item.key} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                          <span style={{ color: '#cbd5e1', fontWeight: 500 }}>{item.label}</span>
+                          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <strong style={{ color: '#f8fafc' }}>{fmt(item.value)}</strong>{' '}
+                            <span style={{ color: mutedColor, fontSize: '11px' }}>{Math.round(share)}%</span>
+                          </span>
+                        </div>
+                        <div style={{ width: '100%', height: '6px', borderRadius: '999px', background: 'rgba(148, 163, 184, 0.16)', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.min(100, share)}%`, height: '100%', borderRadius: '999px', background: item.color }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Card 3: Employment Type */}
+              <div
+                style={{
+                  padding: '16px',
+                  borderRadius: '12px',
+                  background: subCardBg,
+                  border: `1px solid ${borderColor}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '14px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#f1f5f9' }}>Employment Type</h4>
+                  <span style={{ fontSize: '11.5px', color: mutedColor, fontWeight: 600 }}>
+                    {fmt(bifVisualData.empTotal)} total
+                  </span>
+                </div>
+
+                {/* Segmented Horizontal Bar */}
+                <div
+                  style={{
+                    display: 'flex',
+                    width: '100%',
+                    height: '20px',
+                    borderRadius: '6px',
+                    overflow: 'hidden',
+                    background: 'rgba(148, 163, 184, 0.14)',
+                    gap: '2px',
+                  }}
+                >
+                  {bifVisualData.empTotal > 0 &&
+                    bifVisualData.empItems
+                      .filter((x) => x.value > 0)
+                      .map((item) => (
+                        <div
+                          key={item.key}
+                          title={`${item.label}: ${fmt(item.value)}`}
+                          style={{
+                            width: `${(item.value / bifVisualData.empTotal) * 100}%`,
+                            height: '100%',
+                            background: item.color,
+                          }}
+                        />
+                      ))}
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flex: 1, justifyContent: 'center' }}>
+                  {bifVisualData.empItems.map((item) => {
+                    const share = bifVisualData.empTotal > 0 ? ((item.value / bifVisualData.empTotal) * 100).toFixed(1) : '0.0';
+                    return (
+                      <div key={item.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', color: '#cbd5e1' }}>
+                          <span style={{ width: '9px', height: '9px', borderRadius: '3px', background: item.color }} />
+                          {item.label}
+                        </span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          <strong style={{ color: '#f8fafc' }}>{fmt(item.value)}</strong>{' '}
+                          <span style={{ color: mutedColor, fontSize: '11px' }}>· {share}%</span>
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Card 4: Role Category */}
+              <div
+                style={{
+                  padding: '16px',
+                  borderRadius: '12px',
+                  background: subCardBg,
+                  border: `1px solid ${borderColor}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#f1f5f9' }}>Role Category</h4>
+                  <span style={{ fontSize: '11.5px', color: mutedColor, fontWeight: 600 }}>
+                    {fmt(bifVisualData.catTotal)} total
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', flex: 1, justifyContent: 'center' }}>
+                  {bifVisualData.catItems.map((item) => {
+                    const share = bifVisualData.catTotal > 0 ? (item.value / bifVisualData.catTotal) * 100 : 0;
+                    return (
+                      <div key={item.key} style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+                          <span style={{ color: '#cbd5e1', fontWeight: 500 }}>{item.label}</span>
+                          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <strong style={{ color: '#f8fafc' }}>{fmt(item.value)}</strong>{' '}
+                            <span style={{ color: mutedColor, fontSize: '11px' }}>({Math.round(share)}%)</span>
+                          </span>
+                        </div>
+                        <div style={{ width: '100%', height: '6px', borderRadius: '999px', background: 'rgba(148, 163, 184, 0.16)', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.min(100, share)}%`, height: '100%', borderRadius: '999px', background: item.color }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          {renderMonthlyFunnelTable()}
+          {renderMonthlyBifurcationTable()}
+        </>
+      )}
     </section>
   );
 }
