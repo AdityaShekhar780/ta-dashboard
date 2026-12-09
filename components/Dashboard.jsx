@@ -5090,6 +5090,11 @@ function ChannelAnalysisSection({
   
   const [effMode, setEffMode] = useState('overall');
   const [selectedMonth, setSelectedMonth] = useState('2026-03');
+  const [channelViewMode, setChannelViewMode] = useState('area_lines'); // 'area_lines' | 'line_only' | 'cumulative'
+  const [hoveredChannelIdx, setHoveredChannelIdx] = useState(null);
+
+  const trendWrapRef = useRef(null);
+  const [trendWidth, setTrendWidth] = useState(1120);
 
   const activeOverall = useMemo(() => {
     if (selectedBu === 'all') return channelBreakdown;
@@ -5136,6 +5141,65 @@ function ChannelAnalysisSection({
     return (channelMomByBu && channelMomByBu[selectedBu]) || [];
   }, [channelMomSeries, channelMomByBu, selectedBu]);
 
+  useEffect(() => {
+    const el = trendWrapRef.current;
+    if (!el) return;
+
+    const syncWidth = () => {
+      const w = Math.floor(el.getBoundingClientRect().width || el.clientWidth);
+      if (w > 0) setTrendWidth(w);
+    };
+
+    syncWidth();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+
+    window.addEventListener('resize', syncWidth);
+    return () => window.removeEventListener('resize', syncWidth);
+  }, [activeMomSeries.length]);
+
+  const trendRows = useMemo(() => {
+    const sorted = [...(activeMomSeries || [])]
+      .filter((d) => d && d.month)
+      .sort((a, b) => String(a.month).localeCompare(String(b.month)));
+
+    let runInt = 0;
+    let runRef = 0;
+    let runExt = 0;
+    let runRefExt = 0;
+    let runOverall = 0;
+
+    return sorted.map((d, idx) => {
+      const internalGroup = Number(d.internalGroup || 0);
+      const businessReference = Number(d.businessReference || 0);
+      const external = Number(d.external || 0);
+      const refPlusExt = businessReference + external;
+      const overall = Number(d.overall ?? d.total ?? internalGroup + refPlusExt);
+
+      runInt += internalGroup;
+      runRef += businessReference;
+      runExt += external;
+      runRefExt += refPlusExt;
+      runOverall += overall;
+
+      const isCum = channelViewMode === 'cumulative';
+      return {
+        idx,
+        month: d.month,
+        internalGroup: isCum ? runInt : internalGroup,
+        businessReference: isCum ? runRef : businessReference,
+        external: isCum ? runExt : external,
+        refPlusExt: isCum ? runRefExt : refPlusExt,
+        overall: isCum ? runOverall : overall,
+        raw: d,
+      };
+    });
+  }, [activeMomSeries, channelViewMode]);
+
   const keys = ['Internal', 'Business Reference', 'Campus', 'Careers Page', 'Employee Referrals', 'External'];
 
   const overallList = useMemo(() => {
@@ -5174,28 +5238,65 @@ function ChannelAnalysisSection({
 
   const colors = ['#38bdf8', '#34d399', '#facc15', '#a78bfa', '#fb923c', '#f472b6'];
 
-  const width = Math.max(960, activeMomSeries.length * 68);
-  const height = 300;
+  const width = Math.max(trendWidth - 8, trendRows.length > 22 ? trendRows.length * 56 : 0);
+  const height = 320;
   const padL = 46;
-  const padR = 32;
+  const padR = 28;
   const padT = 36;
-  const padB = 44;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
+  const padB = 42;
+  const plotW = Math.max(240, width - padL - padR);
+  const plotH = Math.max(140, height - padT - padB);
 
-  const maxVal = Math.max(5, ...activeMomSeries.flatMap((d) => [d.internalGroup || 0, d.businessReference || 0, d.external || 0]));
-  const yTicks = 4;
+  const maxVal = Math.max(
+    5,
+    ...trendRows.flatMap((d) => [d.overall, d.internalGroup, d.businessReference, d.external, d.refPlusExt])
+  );
+  const yTicks = maxVal > 200 ? 5 : 4;
   const stepVal = Math.ceil(maxVal / yTicks);
   const yMax = stepVal * yTicks || 10;
 
-  const getX = (i) => (activeMomSeries.length <= 1 ? padL + plotW / 2 : padL + (i / (activeMomSeries.length - 1)) * plotW);
-  const getY = (val) => padT + plotH - (val / yMax) * plotH;
+  const getX = (i) =>
+    trendRows.length <= 1 ? padL + plotW / 2 : padL + (i / (trendRows.length - 1)) * plotW;
+  const getY = (val) => padT + plotH - (Math.max(0, Number(val || 0)) / yMax) * plotH;
+
+  const buildSmoothPath = (pts) => {
+    if (!pts.length) return '';
+    if (pts.length === 1) return `M ${pts[0].x} ${pts[0].y}`;
+    let path = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i === 0 ? i : i - 1];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[i + 2 < pts.length ? i + 2 : i + 1];
+      const cp1x = p1.x + (p2.x - p0.x) / 6;
+      const cp1y = p1.y + (p2.y - p0.y) / 6;
+      const cp2x = p2.x - (p3.x - p1.x) / 6;
+      const cp2y = p2.y - (p3.y - p1.y) / 6;
+      path += ` C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${p2.x} ${p2.y}`;
+    }
+    return path;
+  };
+
+  const buildAreaPath = (pts, baseY) => {
+    if (!pts.length) return '';
+    const linePath = buildSmoothPath(pts);
+    return `${linePath} L ${pts[pts.length - 1].x} ${baseY} L ${pts[0].x} ${baseY} Z`;
+  };
 
   const cardBg = 'rgba(255, 255, 255, 0.03)';
   const borderColor = 'rgba(255, 255, 255, 0.12)';
   const textColor = '#f8fafc';
   const axisTextColor = '#94a3b8';
   const gridColor = 'rgba(255,255,255,0.08)';
+
+  const baselineY = padT + plotH;
+  const showAreas = channelViewMode === 'area_lines' || channelViewMode === 'cumulative';
+  const labelStride = trendRows.length > 22 ? 2 : 1;
+  const overallPts = trendRows.map((d, i) => ({ x: getX(i), y: getY(d.overall) }));
+  const refExtPts = trendRows.map((d, i) => ({ x: getX(i), y: getY(d.refPlusExt) }));
+  const intPts = trendRows.map((d, i) => ({ x: getX(i), y: getY(d.internalGroup) }));
+  const busPts = trendRows.map((d, i) => ({ x: getX(i), y: getY(d.businessReference) }));
+  const extPts = trendRows.map((d, i) => ({ x: getX(i), y: getY(d.external) }));
 
   return (
     <section
@@ -5240,7 +5341,7 @@ function ChannelAnalysisSection({
         <div>
           <h2 style={{ margin: 0, fontSize: '22px' }}>Channel Analysis</h2>
           <p className="muted" style={{ margin: '4px 0 0', fontSize: '13px' }}>
-            {selectedBu === 'all' ? 'All Business Units' : selectedBu} · Joining distribution & conversion efficiency
+            {selectedBu === 'all' ? 'All Business Units' : selectedBu} · Joining distribution &amp; conversion efficiency
           </p>
         </div>
 
@@ -5424,9 +5525,22 @@ function ChannelAnalysisSection({
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
-            <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600 }}>MoM Grouped Channel Trend</h3>
-            
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '16px', fontSize: '12px', fontWeight: 600 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600 }}>MoM Grouped Channel Trend</h3>
+              <span style={{ fontSize: '11px', color: axisTextColor }}>
+                Area fills: Overall &amp; (Business Ref. + External) · Lines: Internal Group, Business Ref., External
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px', fontSize: '12px', fontWeight: 600 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#cbd5e1' }}>
+                <span style={{ width: '9px', height: '9px', borderRadius: '2px', background: 'rgba(148,163,184,0.55)', display: 'inline-block' }} />
+                Overall (Area)
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#fbbf24' }}>
+                <span style={{ width: '9px', height: '9px', borderRadius: '2px', background: 'rgba(245,158,11,0.65)', display: 'inline-block' }} />
+                Business Ref. + External (Area)
+              </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', color: '#38bdf8' }}>
                 <span style={{ width: '9px', height: '9px', borderRadius: '50%', background: '#38bdf8', display: 'inline-block' }} />
                 Internal Group
@@ -5439,14 +5553,88 @@ function ChannelAnalysisSection({
                 <span style={{ width: '9px', height: '9px', borderRadius: '50%', background: '#fb923c', display: 'inline-block' }} />
                 External
               </span>
+
+              <div style={{ display: 'inline-flex', background: 'rgba(255,255,255,0.05)', borderRadius: '6px', padding: '2px', gap: '2px' }}>
+                {[
+                  { id: 'area_lines', label: 'Area + Lines' },
+                  { id: 'line_only', label: 'Line Only' },
+                  { id: 'cumulative', label: 'Cumulative' },
+                ].map((m) => {
+                  const active = channelViewMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setChannelViewMode(m.id)}
+                      style={{
+                        border: 'none',
+                        borderRadius: '4px',
+                        padding: '3px 8px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        background: active ? '#059669' : 'transparent',
+                        color: active ? '#ffffff' : axisTextColor,
+                      }}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {activeMomSeries.length === 0 ? (
+          {trendRows.length === 0 ? (
             <p className="muted" style={{ textAlign: 'center', padding: '50px 0' }}>No channel trend data available for this Business Unit.</p>
           ) : (
-            <div className="table-scroll" style={{ width: '100%', maxWidth: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch', paddingBottom: '10px' }}>
-              <svg viewBox={`0 0 ${width} ${height}`} style={{ width: `${width}px`, minWidth: `${width}px`, height: 'auto', display: 'block' }}>
+            <div
+              ref={trendWrapRef}
+              className="table-scroll"
+              style={{ position: 'relative', width: '100%', maxWidth: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch', paddingBottom: '6px' }}
+            >
+              {hoveredChannelIdx !== null && trendRows[hoveredChannelIdx] && (
+                <div
+                  style={{
+                    position: 'sticky',
+                    left: '12px',
+                    top: '8px',
+                    zIndex: 2,
+                    pointerEvents: 'none',
+                    display: 'inline-block',
+                    background: 'rgba(15, 23, 42, 0.92)',
+                    border: `1px solid ${borderColor}`,
+                    borderRadius: '7px',
+                    padding: '6px 10px',
+                    fontSize: '11px',
+                    marginBottom: '-28px',
+                  }}
+                >
+                  <strong>{formatYearMonth(trendRows[hoveredChannelIdx].month)}</strong>
+                  {' · '}Overall: <b>{fmt(trendRows[hoveredChannelIdx].overall)}</b>
+                  {' · '}Ref + Ext: <b style={{ color: '#fbbf24' }}>{fmt(trendRows[hoveredChannelIdx].refPlusExt)}</b>
+                  {' · '}Int: <span style={{ color: '#38bdf8' }}>{fmt(trendRows[hoveredChannelIdx].internalGroup)}</span>
+                  {' · '}Ref: <span style={{ color: '#34d399' }}>{fmt(trendRows[hoveredChannelIdx].businessReference)}</span>
+                  {' · '}Ext: <span style={{ color: '#fb923c' }}>{fmt(trendRows[hoveredChannelIdx].external)}</span>
+                </div>
+              )}
+
+              <svg
+                viewBox={`0 0 ${width} ${height}`}
+                style={{ width: '100%', minWidth: `${width}px`, height: 'auto', display: 'block' }}
+                onMouseLeave={() => setHoveredChannelIdx(null)}
+              >
+                <defs>
+                  <linearGradient id="chOverallFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.22" />
+                    <stop offset="100%" stopColor="#0f172a" stopOpacity="0.02" />
+                  </linearGradient>
+                  <linearGradient id="chRefExtFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#f59e0b" stopOpacity="0.34" />
+                    <stop offset="100%" stopColor="#f59e0b" stopOpacity="0.03" />
+                  </linearGradient>
+                </defs>
+
                 {Array.from({ length: yTicks + 1 }, (_, idx) => {
                   const val = idx * stepVal;
                   const y = getY(val);
@@ -5458,53 +5646,87 @@ function ChannelAnalysisSection({
                   );
                 })}
 
-                {activeMomSeries.map((d, i) => {
-                  const x = getX(i);
-                  const yInt = getY(d.internalGroup || 0);
-                  const yBus = getY(d.businessReference || 0);
-                  const yExt = getY(d.external || 0);
+                {showAreas && trendRows.length > 0 && (
+                  <>
+                    <path d={buildAreaPath(overallPts, baselineY)} fill="url(#chOverallFill)" />
+                    <path d={buildSmoothPath(overallPts)} fill="none" stroke="rgba(186, 230, 253, 0.55)" strokeWidth="1.4" strokeDasharray="2 2" />
 
-                  const nextD = activeMomSeries[i + 1];
-                  const hasNext = nextD !== undefined;
-                  const nextX = hasNext ? getX(i + 1) : 0;
-                  const nextYInt = hasNext ? getY(nextD.internalGroup || 0) : 0;
-                  const nextYBus = hasNext ? getY(nextD.businessReference || 0) : 0;
-                  const nextYExt = hasNext ? getY(nextD.external || 0) : 0;
+                    <path d={buildAreaPath(refExtPts, baselineY)} fill="url(#chRefExtFill)" />
+                    <path d={buildSmoothPath(refExtPts)} fill="none" stroke="rgba(251, 191, 36, 0.72)" strokeWidth="1.4" strokeDasharray="2 2" />
+                  </>
+                )}
+
+                {trendRows.length > 1 && (
+                  <>
+                    <path d={buildSmoothPath(intPts)} fill="none" stroke="#38bdf8" strokeWidth="2.4" strokeLinecap="round" />
+                    <path d={buildSmoothPath(busPts)} fill="none" stroke="#34d399" strokeWidth="2.2" strokeLinecap="round" />
+                    <path d={buildSmoothPath(extPts)} fill="none" stroke="#fb923c" strokeWidth="2.2" strokeLinecap="round" />
+                  </>
+                )}
+
+                {trendRows.map((d, i) => {
+                  const x = getX(i);
+                  const yOv = getY(d.overall);
+                  const yInt = getY(d.internalGroup);
+                  const yBus = getY(d.businessReference);
+                  const yExt = getY(d.external);
+                  const yRefExt = getY(d.refPlusExt);
+                  const showX = i === 0 || i === trendRows.length - 1 || i % labelStride === 0;
+                  const colW = trendRows.length > 1 ? plotW / (trendRows.length - 1) : plotW;
 
                   return (
                     <g key={d.month}>
-                      {hasNext && (
+                      {showX && (
+                        <text x={x} y={height - 12} textAnchor="middle" fill={axisTextColor} fontSize="11" fontWeight="500">
+                          {formatYearMonth(d.month)}
+                        </text>
+                      )}
+
+                      {showAreas && (
                         <>
-                          <line x1={x} y1={yInt} x2={nextX} y2={nextYInt} stroke="#38bdf8" strokeWidth="2.5" strokeLinecap="round" />
-                          <line x1={x} y1={yBus} x2={nextX} y2={nextYBus} stroke="#34d399" strokeWidth="2.5" strokeLinecap="round" />
-                          <line x1={x} y1={yExt} x2={nextX} y2={nextYExt} stroke="#fb923c" strokeWidth="2.5" strokeLinecap="round" />
+                          <circle cx={x} cy={yOv} r="2.4" fill="#cbd5e1" />
+                          <text x={x} y={yOv - 9} textAnchor="middle" fill="#e2e8f0" fontSize="10" fontWeight="700">
+                            {d.overall}
+                          </text>
+
+                          <circle cx={x} cy={yRefExt} r="2.4" fill="#fbbf24" />
+                          {d.refPlusExt > 0 && (
+                            <text x={x} y={yRefExt - 7} textAnchor="middle" fill="#fbbf24" fontSize="10" fontWeight="600">
+                              {d.refPlusExt}
+                            </text>
+                          )}
                         </>
                       )}
 
-                      <text x={x} y={height - 12} textAnchor="middle" fill={axisTextColor} fontSize="11" fontWeight="500">
-                        {formatYearMonth(d.month)}
-                      </text>
-
-                      <circle cx={x} cy={yInt} r={4} fill="#38bdf8" stroke="#0f172a" strokeWidth="1.5" />
+                      <circle cx={x} cy={yInt} r="3.8" fill="#38bdf8" stroke="#0f172a" strokeWidth="1.5" />
                       {d.internalGroup > 0 && (
-                        <text x={x} y={yInt - 9} textAnchor="middle" fill="#38bdf8" fontSize="10" fontWeight="700">
+                        <text x={x} y={yInt - 8} textAnchor="middle" fill="#38bdf8" fontSize="10" fontWeight="700">
                           {d.internalGroup}
                         </text>
                       )}
 
-                      <circle cx={x} cy={yBus} r={4} fill="#34d399" stroke="#0f172a" strokeWidth="1.5" />
+                      <circle cx={x} cy={yBus} r="3.5" fill="#34d399" stroke="#0f172a" strokeWidth="1.5" />
                       {d.businessReference > 0 && (
-                        <text x={x} y={yBus - 9} textAnchor="middle" fill="#34d399" fontSize="10" fontWeight="700">
+                        <text x={x} y={yBus - 7} textAnchor="middle" fill="#34d399" fontSize="10" fontWeight="700">
                           {d.businessReference}
                         </text>
                       )}
 
-                      <circle cx={x} cy={yExt} r={4} fill="#fb923c" stroke="#0f172a" strokeWidth="1.5" />
+                      <circle cx={x} cy={yExt} r="3.5" fill="#fb923c" stroke="#0f172a" strokeWidth="1.5" />
                       {d.external > 0 && (
-                        <text x={x} y={yExt + 16} textAnchor="middle" fill="#fb923c" fontSize="10" fontWeight="700">
+                        <text x={x} y={Math.min(baselineY - 4, yExt + 14)} textAnchor="middle" fill="#fb923c" fontSize="10" fontWeight="700">
                           {d.external}
                         </text>
                       )}
+
+                      <rect
+                        x={x - colW / 2}
+                        y={padT}
+                        width={Math.max(20, colW)}
+                        height={plotH}
+                        fill="transparent"
+                        onMouseEnter={() => setHoveredChannelIdx(i)}
+                      />
                     </g>
                   );
                 })}
