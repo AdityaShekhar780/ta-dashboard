@@ -5252,12 +5252,8 @@ function ChannelAnalysisSection({
     ...trendRows.flatMap((d) => [d.overall, d.internalGroup, d.businessReference, d.external, d.refPlusExt])
   );
 
-  // Clean class intervals: 20, 25, 50, or 100 depending on peak
-  const stepVal =
-    maxVal <= 100 ? 20 :
-    maxVal <= 150 ? 25 :
-    maxVal <= 350 ? 50 : 100;
-
+// Class interval of 30 (0, 30, 60, 90, ...), scaling cleanly if a BU/month goes very high
+  const stepVal = maxVal > 600 ? 60 : 30;
   const yMax = Math.ceil(maxVal / stepVal) * stepVal;
   const tickCount = Math.round(yMax / stepVal);
 
