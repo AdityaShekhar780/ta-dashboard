@@ -1787,22 +1787,48 @@ function MomLineChart({ series, selectedBu, onSelectPoint }) {
     );
   }
 
-  const width = Math.max(960, chartData.length * 68);
+const chartWrapRef = useRef(null);
+  const [measuredWidth, setMeasuredWidth] = useState(1120);
+
+  useEffect(() => {
+    const el = chartWrapRef.current;
+    if (!el) return;
+
+    const syncWidth = () => {
+      const w = Math.floor(el.getBoundingClientRect().width || el.clientWidth);
+      if (w > 0) setMeasuredWidth(w);
+    };
+
+    syncWidth();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+
+    window.addEventListener('resize', syncWidth);
+    return () => window.removeEventListener('resize', syncWidth);
+  }, []);
+
+  // Stretch to container width, and widen only if months get very dense (>18 months)
+  const width = Math.max(measuredWidth - 8, chartData.length > 18 ? chartData.length * 64 : 0);
   const height = 300;
   const padL = 46;
   const padR = 28;
   const padT = 36;
   const padB = 46;
-  const plotW = width - padL - padR;
-  const plotH = height - padT - padB;
+  const plotW = Math.max(240, width - padL - padR);
+  const plotH = Math.max(120, height - padT - padB);
 
-  const maxVal = Math.max(5, ...chartData.flatMap((d) => [d.offered, d.joined]));
-  const yTicks = 5;
+  // Auto-adjust Y ceiling & step count smoothly as new months/peaks arrive
+  const maxVal = Math.max(5, ...chartData.flatMap((d) => [Number(d.offered || 0), Number(d.joined || 0)]));
+  const yTicks = maxVal > 120 ? 6 : 5;
   const stepVal = Math.ceil(maxVal / yTicks);
   const yMax = stepVal * yTicks;
 
-  const getX = (i) => (chartData.length === 1 ? padL + plotW / 2 : padL + (i / (chartData.length - 1)) * plotW);
-  const getY = (val) => padT + plotH - (val / yMax) * plotH;
+  const getX = (i) => (chartData.length <= 1 ? padL + plotW / 2 : padL + (i / (chartData.length - 1)) * plotW);
+  const getY = (val) => padT + plotH - (Number(val || 0) / yMax) * plotH;
 
   const offeredPoints = chartData.map((d, i) => `${getX(i)},${getY(d.offered)}`).join(' ');
   const joinedPoints = chartData.map((d, i) => `${getX(i)},${getY(d.joined)}`).join(' ');
@@ -1859,8 +1885,17 @@ function MomLineChart({ series, selectedBu, onSelectPoint }) {
         </span>
       </div>
 
-      <div className="table-scroll" style={{ width: '100%', maxWidth: '100%', overflowX: 'auto', WebkitOverflowScrolling: 'touch', paddingBottom: '6px' }}>
-        <svg viewBox={`0 0 ${width} ${height}`} style={{ width: `${width}px`, minWidth: `${width}px`, height: 'auto', display: 'block' }}>
+      <div
+        ref={chartWrapRef}
+        className="table-scroll"
+        style={{ width: '100%', maxWidth: '100%', overflowX: 'auto' }}
+      >
+        <svg
+          width={width}
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
+          style={{ display: 'block', width: '100%', height: `${height}px` }}
+        >
           {Array.from({ length: yTicks + 1 }, (_, idx) => {
             const val = idx * stepVal;
             const y = getY(val);
