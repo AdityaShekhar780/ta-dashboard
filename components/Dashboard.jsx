@@ -5248,12 +5248,18 @@ function ChannelAnalysisSection({
   const plotH = Math.max(140, height - padT - padB);
 
   const maxVal = Math.max(
-    5,
+    10,
     ...trendRows.flatMap((d) => [d.overall, d.internalGroup, d.businessReference, d.external, d.refPlusExt])
   );
-  const yTicks = maxVal > 200 ? 5 : 4;
-  const stepVal = Math.ceil(maxVal / yTicks);
-  const yMax = stepVal * yTicks || 10;
+
+  // Clean class intervals: 20, 25, 50, or 100 depending on peak
+  const stepVal =
+    maxVal <= 100 ? 20 :
+    maxVal <= 150 ? 25 :
+    maxVal <= 350 ? 50 : 100;
+
+  const yMax = Math.ceil(maxVal / stepVal) * stepVal;
+  const tickCount = Math.round(yMax / stepVal);
 
   const getX = (i) =>
     trendRows.length <= 1 ? padL + plotW / 2 : padL + (i / (trendRows.length - 1)) * plotW;
@@ -5635,13 +5641,30 @@ function ChannelAnalysisSection({
                   </linearGradient>
                 </defs>
 
-                {Array.from({ length: yTicks + 1 }, (_, idx) => {
+                {Array.from({ length: tickCount + 1 }, (_, idx) => {
                   const val = idx * stepVal;
                   const y = getY(val);
                   return (
-                    <g key={idx}>
-                      <line x1={padL} y1={y} x2={width - padR} y2={y} stroke={gridColor} strokeDasharray={idx === 0 ? undefined : '4 4'} strokeWidth="1" />
-                      <text x={padL - 10} y={y + 4} textAnchor="end" fill={axisTextColor} fontSize="11">{val}</text>
+                    <g key={val}>
+                      <line
+                        x1={padL}
+                        y1={y}
+                        x2={width - padR}
+                        y2={y}
+                        stroke={idx === 0 ? 'rgba(148,163,184,0.22)' : gridColor}
+                        strokeDasharray={idx === 0 ? undefined : '4 4'}
+                        strokeWidth="1"
+                      />
+                      <text
+                        x={padL - 10}
+                        y={y + 4}
+                        textAnchor="end"
+                        fill={idx === 0 ? textColor : axisTextColor}
+                        fontSize="11"
+                        fontWeight={val % (stepVal * 2) === 0 ? '600' : '500'}
+                      >
+                        {fmt(val)}
+                      </text>
                     </g>
                   );
                 })}
