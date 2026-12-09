@@ -1904,27 +1904,21 @@ function MomLineChart({ series, selectedBu, onSelectPoint }) {
   );
 }
 
-/* ---------- Option 6: Header Conversion Ticker Group (Current Month vs. Overall Cohort Ratio) ---------- */
+/* ---------- Option 6: Header Conversion Ticker Group (FY25-26, FY26-27 & Overall) ---------- */
 
-function getPrevYm_(ym) {
-  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return '';
+function getFyForYm_(ym) {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return 'fy26_27';
   const [y, m] = ym.split('-').map(Number);
-  if (m === 1) return `${y - 1}-12`;
-  return `${y}-${String(m - 1).padStart(2, '0')}`;
+  // Indian FY runs April (04) to March (03)
+  if (y === 2025 || (y === 2026 && m <= 3)) {
+    return 'fy25_26';
+  }
+  return 'fy26_27';
 }
 
-function shortMonthLabel_(ym) {
-  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return '—';
-  const [y, m] = ym.split('-').map(Number);
-  return `${MONTH_NAMES[(m - 1) % 12]} ’${String(y).slice(-2)}`;
-}
-
-function ConversionTickerGroup({ funnelAnalytics, momSeries = [], selectedBu = 'all', onJumpToFunnel }) {
-  const currCalendarYm = useMemo(() => todayIST().slice(0, 7), []);
-  const prevCompletedYm = useMemo(() => getPrevYm_(currCalendarYm), [currCalendarYm]);
-
-  // Default to current calendar month (e.g., Dec '26) to compare Current Month vs Overall
-  const [selectedYm, setSelectedYm] = useState(currCalendarYm);
+function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFunnel }) {
+  // Default to current FY (Dec 2026 -> FY26-27)
+  const [fyFilter, setFyFilter] = useState('fy26_27'); // 'overall' | 'fy25_26' | 'fy26_27'
 
   const monthlyMap = useMemo(() => {
     if (!funnelAnalytics) return {};
@@ -1932,84 +1926,57 @@ function ConversionTickerGroup({ funnelAnalytics, momSeries = [], selectedBu = '
     return (funnelAnalytics.byBu && funnelAnalytics.byBu[selectedBu]) || {};
   }, [funnelAnalytics, selectedBu]);
 
-  // Cohort map from momSeries: for each offer month, count total offered and how many of THAT cohort joined
-  const cohortOfferJoinByMonth = useMemo(() => {
-    const map = {};
-    (momSeries || []).forEach((item) => {
-      if (!item || !item.month) return;
-      const pool = (item.offeredCandidates || []).filter(
-        (c) => selectedBu === 'all' || c.businessUnit === selectedBu
-      );
-      const offeredCount = pool.length;
-      const cohortJoinedCount = pool.filter((c) => matchesMetric(c, 'joined')).length;
-      map[item.month] = {
-        offered: offeredCount,
-        cohortJoined: cohortJoinedCount,
-      };
-    });
-    return map;
-  }, [momSeries, selectedBu]);
-
-  const monthOptions = useMemo(() => {
-    const keys = Object.keys(monthlyMap || {}).filter(
-      (ym) => /^\d{4}-\d{2}$/.test(ym) && ym <= currCalendarYm
-    );
-    return Array.from(new Set([currCalendarYm, prevCompletedYm, ...keys]))
-      .filter(Boolean)
-      .sort()
-      .reverse();
-  }, [monthlyMap, currCalendarYm, prevCompletedYm]);
-
   const metrics = useMemo(() => {
-    const currFunnel = (monthlyMap && monthlyMap[selectedYm]) || {};
-    const currCohort = cohortOfferJoinByMonth[selectedYm];
+    const overallTotals = { resumeShortlist: 0, offered: 0, joined: 0 };
+    const fyTotals = { resumeShortlist: 0, offered: 0, joined: 0 };
 
-    // Selected month values
-    const mR1 = Number(currFunnel.r1Shortlist || 0);
-    const mOfferedFunnel = Number(currFunnel.offered || 0);
-    const mCohortOffered = currCohort ? currCohort.offered : mOfferedFunnel;
-    const mCohortJoined = currCohort
-      ? currCohort.cohortJoined
-      : Math.min(mOfferedFunnel, Number(currFunnel.joined || 0));
+    Object.entries(monthlyMap || {}).forEach(([ym, bucket]) => {
+      if (!/^\d{4}-\d{2}$/.test(ym)) return;
+      const rs = Number(bucket?.resumeShortlist || 0);
+      const off = Number(bucket?.offered || 0);
+      const join = Number(bucket?.joined || 0);
 
-    // Overall cumulative values across all months
-    let ovR1 = 0;
-    let ovOfferedFunnel = 0;
-    Object.values(monthlyMap || {}).forEach((m) => {
-      ovR1 += Number(m?.r1Shortlist || 0);
-      ovOfferedFunnel += Number(m?.offered || 0);
+      overallTotals.resumeShortlist += rs;
+      overallTotals.offered += off;
+      overallTotals.joined += join;
+
+      if (fyFilter === 'overall' || getFyForYm_(ym) === fyFilter) {
+        fyTotals.resumeShortlist += rs;
+        fyTotals.offered += off;
+        fyTotals.joined += join;
+      }
     });
 
-    let ovCohortOffered = 0;
-    let ovCohortJoined = 0;
-    const cohortValues = Object.values(cohortOfferJoinByMonth);
-    if (cohortValues.length > 0) {
-      cohortValues.forEach((c) => {
-        ovCohortOffered += c.offered;
-        ovCohortJoined += c.cohortJoined;
-      });
-    } else {
-      ovCohortOffered = ovOfferedFunnel;
-      Object.values(monthlyMap || {}).forEach((m) => {
-        ovCohortJoined += Math.min(Number(m?.offered || 0), Number(m?.joined || 0));
-      });
-    }
+    const activeTotals = fyFilter === 'overall' ? overallTotals : fyTotals;
 
-    const buildRatio = (cNum, cDen, oNum, oDen) => {
-      const rate = cDen > 0 ? (cNum / cDen) * 100 : null;
+    const buildRatio = (aNum, aDen, oNum, oDen) => {
+      const rate = aDen > 0 ? (aNum / aDen) * 100 : null;
       const overallRate = oDen > 0 ? (oNum / oDen) * 100 : null;
-      const diffPp = rate !== null && overallRate !== null ? rate - overallRate : null;
-      return { cNum, cDen, oNum, oDen, rate, overallRate, diffPp };
+      const diffPp =
+        fyFilter !== 'overall' && rate !== null && overallRate !== null
+          ? rate - overallRate
+          : null;
+      return { aNum, aDen, oNum, oDen, rate, overallRate, diffPp };
     };
 
     return {
-      r1ToOffer: buildRatio(mOfferedFunnel, mR1, ovOfferedFunnel, ovR1),
-      offerToJoin: buildRatio(mCohortJoined, mCohortOffered, ovCohortJoined, ovCohortOffered),
+      resumeToOffer: buildRatio(
+        activeTotals.offered,
+        activeTotals.resumeShortlist,
+        overallTotals.offered,
+        overallTotals.resumeShortlist
+      ),
+      offerToJoin: buildRatio(
+        activeTotals.joined,
+        activeTotals.offered,
+        overallTotals.joined,
+        overallTotals.offered
+      ),
     };
-  }, [monthlyMap, cohortOfferJoinByMonth, selectedYm]);
+  }, [monthlyMap, fyFilter]);
 
-  const isPrevActive = selectedYm === prevCompletedYm;
-  const isCurrActive = selectedYm === currCalendarYm;
+  const periodLabel =
+    fyFilter === 'fy25_26' ? 'FY25-26' : fyFilter === 'fy26_27' ? 'FY26-27' : 'Overall';
 
   const renderBadge = ({ title, unitTag, m, numLabel, denLabel }) => {
     const hasRate = m.rate !== null;
@@ -2020,12 +1987,18 @@ function ConversionTickerGroup({ funnelAnalytics, momSeries = [], selectedBu = '
     const rateText = hasRate ? `${m.rate.toFixed(1)}%` : '—';
     const deltaText = hasDelta
       ? `${isUp ? '+' : ''}${m.diffPp.toFixed(1)}% ${isUp ? '↑' : '↓'}`
+      : fyFilter === 'overall'
+      ? 'ALL'
       : '—';
-    const overallText =
-      m.overallRate !== null ? `vs Overall ${m.overallRate.toFixed(1)}%` : 'vs Overall —';
+    const compareText =
+      fyFilter === 'overall'
+        ? `${fmt(m.oNum)} / ${fmt(m.oDen)}`
+        : m.overallRate !== null
+        ? `vs Overall ${m.overallRate.toFixed(1)}%`
+        : 'vs Overall —';
 
     const tooltip = [
-      `${shortMonthLabel_(selectedYm)}: ${fmt(m.cNum)} ${numLabel} / ${fmt(m.cDen)} ${denLabel} (${rateText})`,
+      `${periodLabel}: ${fmt(m.aNum)} ${numLabel} / ${fmt(m.aDen)} ${denLabel} (${rateText})`,
       `Overall: ${fmt(m.oNum)} ${numLabel} / ${fmt(m.oDen)} ${denLabel} (${
         m.overallRate !== null ? `${m.overallRate.toFixed(1)}%` : '—'
       })`,
@@ -2053,66 +2026,65 @@ function ConversionTickerGroup({ funnelAnalytics, momSeries = [], selectedBu = '
             <strong className="opt6-ticker-val">{rateText}</strong>
             <span className="opt6-ticker-unit">{unitTag}</span>
           </span>
-          <span className="opt6-ticker-prev">{overallText}</span>
+          <span className="opt6-ticker-prev">{compareText}</span>
         </div>
       </button>
     );
   };
 
   return (
-    <div className="opt6-ticker-shell" aria-label="Current month vs overall conversion tickers">
+    <div className="opt6-ticker-shell" aria-label="Financial year conversion tickers">
       {renderBadge({
-        title: 'R1 SHORTLIST → OFFER',
+        title: 'RESUME SHORTLIST → OFFER',
         unitTag: 'CONV',
-        m: metrics.r1ToOffer,
-        numLabel: 'offered',
-        denLabel: 'R1 shortlists',
+        m: metrics.resumeToOffer,
+        numLabel: 'offers',
+        denLabel: 'resume shortlists',
       })}
 
       <div className="opt6-ticker-divider" />
 
       {renderBadge({
-        title: 'OFFER → JOIN (COHORT)',
+        title: 'OFFER → JOIN',
         unitTag: 'RATIO',
         m: metrics.offerToJoin,
-        numLabel: 'cohort joined',
-        denLabel: 'offered in month',
+        numLabel: 'joined',
+        denLabel: 'offered',
       })}
 
       <div className="opt6-ticker-divider" />
 
-      <div className="opt6-ticker-controls">
-        <div className="opt6-quick-toggle" role="group" aria-label="Switch between previous month and current month">
-          <button
-            type="button"
-            onClick={() => setSelectedYm(prevCompletedYm)}
-            className={isPrevActive ? 'active' : ''}
-            title={`Previous month (${shortMonthLabel_(prevCompletedYm)}) vs Overall`}
-          >
-            Prev
-          </button>
-          <button
-            type="button"
-            onClick={() => setSelectedYm(currCalendarYm)}
-            className={isCurrActive ? 'active' : ''}
-            title={`Current month (${shortMonthLabel_(currCalendarYm)}) vs Overall`}
-          >
-            Curr
-          </button>
-        </div>
-
-        <select
-          value={selectedYm}
-          onChange={(e) => setSelectedYm(e.target.value)}
-          aria-label="Select month to compare against Overall"
-          className="opt6-month-select"
-        >
-          {monthOptions.map((ym) => (
-            <option key={ym} value={ym} style={{ background: '#0f172a', color: '#f8fafc' }}>
-              {shortMonthLabel_(ym)}
-            </option>
-          ))}
-        </select>
+      <div className="opt6-ticker-controls" role="group" aria-label="Financial Year filter">
+        {[
+          { id: 'overall', label: 'Overall' },
+          { id: 'fy25_26', label: 'FY25-26' },
+          { id: 'fy26_27', label: 'FY26-27' },
+        ].map((item) => {
+          const active = fyFilter === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setFyFilter(item.id)}
+              style={{
+                border: active
+                  ? '1px solid rgba(16, 185, 129, 0.7)'
+                  : '1px solid rgba(148, 163, 184, 0.2)',
+                background: active ? '#059669' : 'rgba(255, 255, 255, 0.04)',
+                color: active ? '#ffffff' : '#94a3b8',
+                fontSize: '10px',
+                fontWeight: 700,
+                padding: '2px 8px',
+                borderRadius: '5px',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                textAlign: 'left',
+              }}
+            >
+              {item.label}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
