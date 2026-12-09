@@ -8793,11 +8793,20 @@ function DualBrandLockup({ activeUnit = 'overall' }) {
   const tetrDimmed = activeUnit === 'mu';
 
   return (
-    <div className="opt6-brand-lockup" aria-label="Masters' Union and TETR">
+    <div
+      className="opt6-brand-lockup"
+      aria-label="Masters' Union and TETR"
+      style={{ display: 'inline-flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}
+    >
       {/* Masters' Union Brand Mark */}
       <div
         className="opt6-brand-item"
-        style={{ opacity: muDimmed ? 0.45 : 1, transition: 'opacity 0.16s ease' }}
+        style={{
+          opacity: muDimmed ? 0.45 : 1,
+          transition: 'opacity 0.16s ease',
+          display: 'inline-flex',
+          alignItems: 'center',
+        }}
         title="Masters' Union"
       >
         {!muImgError ? (
@@ -8805,7 +8814,13 @@ function DualBrandLockup({ activeUnit = 'overall' }) {
             src="/logos/mu-logo.png"
             alt="Masters' Union"
             onError={() => setMuImgError(true)}
-            style={{ height: '26px', width: 'auto', objectFit: 'contain', display: 'block' }}
+            style={{
+              height: '32px',
+              width: 'auto',
+              objectFit: 'contain',
+              display: 'block',
+              mixBlendMode: 'screen',
+            }}
           />
         ) : (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
@@ -8835,7 +8850,12 @@ function DualBrandLockup({ activeUnit = 'overall' }) {
       {/* TETR Brand Mark */}
       <div
         className="opt6-brand-item"
-        style={{ opacity: tetrDimmed ? 0.45 : 1, transition: 'opacity 0.16s ease' }}
+        style={{
+          opacity: tetrDimmed ? 0.45 : 1,
+          transition: 'opacity 0.16s ease',
+          display: 'inline-flex',
+          alignItems: 'center',
+        }}
         title="TETR College of Business"
       >
         {!tetrImgError ? (
@@ -8843,7 +8863,13 @@ function DualBrandLockup({ activeUnit = 'overall' }) {
             src="/logos/tetr-logo.png"
             alt="TETR"
             onError={() => setTetrImgError(true)}
-            style={{ height: '26px', width: 'auto', objectFit: 'contain', display: 'block' }}
+            style={{
+              height: '30px',
+              width: 'auto',
+              objectFit: 'contain',
+              display: 'block',
+              borderRadius: '4px',
+            }}
           />
         ) : (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
@@ -9674,21 +9700,86 @@ table.jobs {
                 )}
               </div>
 
-              {/* Main Option 6 Header: Brand + Compact Entity Switcher (Left) & Mini Conversion Tickers (Right) */}
-              <div className="opt6-header-main">
-                <div className="opt6-brand-stack">
-                  <div className="opt6-title-row">
+{/* Main Option 6 Header: Brand + Title + Entity Switcher + Mini Conversion Tickers */}
+              <div
+                className="opt6-header-main"
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '16px',
+                  paddingTop: '14px',
+                  borderTop: '1px solid rgba(148, 163, 184, 0.12)',
+                }}
+              >
+                <div
+                  className="opt6-brand-stack"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'row',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: '16px',
+                    flex: '1 1 auto',
+                  }}
+                >
+                  <div
+                    className="opt6-title-row"
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: '12px',
+                    }}
+                  >
                     <DualBrandLockup activeUnit={activeUnit} />
-                    <span className="opt6-title-sep" aria-hidden="true" />
-                    <h1>Talent Acquisition</h1>
-                    <span className="opt6-live-dot" title="Live sheet sync active" />
+                    <span
+                      className="opt6-title-sep"
+                      aria-hidden="true"
+                      style={{
+                        width: '1px',
+                        height: '26px',
+                        background: 'rgba(148, 163, 184, 0.24)',
+                      }}
+                    />
+                    <h1 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: '#f8fafc' }}>
+                      Talent Acquisition
+                    </h1>
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        background: 'rgba(16, 185, 129, 0.14)',
+                        border: '1px solid rgba(16, 185, 129, 0.35)',
+                        color: '#34d399',
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        letterSpacing: '0.04em',
+                      }}
+                      title="Live sheet sync active"
+                    >
+                      <span className="opt6-live-dot" style={{ margin: 0 }} />
+                      LIVE
+                    </span>
                     <span style={{ fontSize: '12.5px', color: '#94a3b8', fontWeight: 500 }}>
                       · {currentMeta.title}
                     </span>
                   </div>
 
                   {data && (
-                    <nav className="opt6-entity-seg" aria-label="Payroll Unit Slicer">
+                    <nav
+                      className="opt6-entity-seg"
+                      aria-label="Payroll Unit Slicer"
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        margin: 0,
+                      }}
+                    >
                       {Object.values(UNIT_META).map((u) => {
                         const isSelected = activeUnit === u.key;
                         return (
@@ -9709,19 +9800,19 @@ table.jobs {
                 </div>
 
                 {data && (
-  <ConversionTickerGroup
-    funnelAnalytics={data.funnelAnalytics}
-    momSeries={data.momSeries || []}
-    selectedBu={bu}
-    onJumpToFunnel={() => {
-      setMainSectionTab('reports');
-      setTimeout(() => {
-        const el = document.getElementById('recruitment-funnel-section');
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      }, 60);
-    }}
-  />
-)}
+                  <ConversionTickerGroup
+                    funnelAnalytics={data.funnelAnalytics}
+                    momSeries={data.momSeries || []}
+                    selectedBu={bu}
+                    onJumpToFunnel={() => {
+                      setMainSectionTab('reports');
+                      setTimeout(() => {
+                        const el = document.getElementById('recruitment-funnel-section');
+                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      }, 60);
+                    }}
+                  />
+                )}
               </div>
             </div>
           </header>
