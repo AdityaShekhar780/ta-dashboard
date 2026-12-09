@@ -1904,7 +1904,7 @@ function MomLineChart({ series, selectedBu, onSelectPoint }) {
   );
 }
 
-/* ---------- Option 6: Header Conversion Ticker Group (Prev / Curr Quick Toggle + Month Picker) ---------- */
+/* ---------- Option 6: Header Conversion Ticker Group (Current Month vs. Overall Cohort Ratio) ---------- */
 
 function getPrevYm_(ym) {
   if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return '';
@@ -1919,18 +1919,36 @@ function shortMonthLabel_(ym) {
   return `${MONTH_NAMES[(m - 1) % 12]} ’${String(y).slice(-2)}`;
 }
 
-function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFunnel }) {
+function ConversionTickerGroup({ funnelAnalytics, momSeries = [], selectedBu = 'all', onJumpToFunnel }) {
   const currCalendarYm = useMemo(() => todayIST().slice(0, 7), []);
   const prevCompletedYm = useMemo(() => getPrevYm_(currCalendarYm), [currCalendarYm]);
 
-  // Default to last completed month (e.g., Nov '26 vs Oct '26) so early-month partial data doesn't distort rates
-  const [selectedYm, setSelectedYm] = useState(prevCompletedYm);
+  // Default to current calendar month (e.g., Dec '26) to compare Current Month vs Overall
+  const [selectedYm, setSelectedYm] = useState(currCalendarYm);
 
   const monthlyMap = useMemo(() => {
     if (!funnelAnalytics) return {};
     if (selectedBu === 'all') return funnelAnalytics.byMonth || {};
     return (funnelAnalytics.byBu && funnelAnalytics.byBu[selectedBu]) || {};
   }, [funnelAnalytics, selectedBu]);
+
+  // Cohort map from momSeries: for each offer month, count total offered and how many of THAT cohort joined
+  const cohortOfferJoinByMonth = useMemo(() => {
+    const map = {};
+    (momSeries || []).forEach((item) => {
+      if (!item || !item.month) return;
+      const pool = (item.offeredCandidates || []).filter(
+        (c) => selectedBu === 'all' || c.businessUnit === selectedBu
+      );
+      const offeredCount = pool.length;
+      const cohortJoinedCount = pool.filter((c) => matchesMetric(c, 'joined')).length;
+      map[item.month] = {
+        offered: offeredCount,
+        cohortJoined: cohortJoinedCount,
+      };
+    });
+    return map;
+  }, [momSeries, selectedBu]);
 
   const monthOptions = useMemo(() => {
     const keys = Object.keys(monthlyMap || {}).filter(
@@ -1942,29 +1960,53 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
       .reverse();
   }, [monthlyMap, currCalendarYm, prevCompletedYm]);
 
-  const compareYm = useMemo(() => getPrevYm_(selectedYm), [selectedYm]);
-
   const metrics = useMemo(() => {
-    const curr = (monthlyMap && monthlyMap[selectedYm]) || {};
-    const prev = (monthlyMap && monthlyMap[compareYm]) || {};
+    const currFunnel = (monthlyMap && monthlyMap[selectedYm]) || {};
+    const currCohort = cohortOfferJoinByMonth[selectedYm];
 
-    const calc = (numKey, denKey) => {
-      const cNum = Number(curr[numKey] || 0);
-      const cDen = Number(curr[denKey] || 0);
-      const pNum = Number(prev[numKey] || 0);
-      const pDen = Number(prev[denKey] || 0);
+    // Selected month values
+    const mR1 = Number(currFunnel.r1Shortlist || 0);
+    const mOfferedFunnel = Number(currFunnel.offered || 0);
+    const mCohortOffered = currCohort ? currCohort.offered : mOfferedFunnel;
+    const mCohortJoined = currCohort
+      ? currCohort.cohortJoined
+      : Math.min(mOfferedFunnel, Number(currFunnel.joined || 0));
+
+    // Overall cumulative values across all months
+    let ovR1 = 0;
+    let ovOfferedFunnel = 0;
+    Object.values(monthlyMap || {}).forEach((m) => {
+      ovR1 += Number(m?.r1Shortlist || 0);
+      ovOfferedFunnel += Number(m?.offered || 0);
+    });
+
+    let ovCohortOffered = 0;
+    let ovCohortJoined = 0;
+    const cohortValues = Object.values(cohortOfferJoinByMonth);
+    if (cohortValues.length > 0) {
+      cohortValues.forEach((c) => {
+        ovCohortOffered += c.offered;
+        ovCohortJoined += c.cohortJoined;
+      });
+    } else {
+      ovCohortOffered = ovOfferedFunnel;
+      Object.values(monthlyMap || {}).forEach((m) => {
+        ovCohortJoined += Math.min(Number(m?.offered || 0), Number(m?.joined || 0));
+      });
+    }
+
+    const buildRatio = (cNum, cDen, oNum, oDen) => {
       const rate = cDen > 0 ? (cNum / cDen) * 100 : null;
-      const prevRate = pDen > 0 ? (pNum / pDen) * 100 : null;
-      const diffPp = rate !== null && prevRate !== null ? rate - prevRate : null;
-      const relPct = diffPp !== null && prevRate > 0 ? (diffPp / prevRate) * 100 : null;
-      return { cNum, cDen, pNum, pDen, rate, prevRate, diffPp, relPct };
+      const overallRate = oDen > 0 ? (oNum / oDen) * 100 : null;
+      const diffPp = rate !== null && overallRate !== null ? rate - overallRate : null;
+      return { cNum, cDen, oNum, oDen, rate, overallRate, diffPp };
     };
 
     return {
-      r1ToOffer: calc('offered', 'r1Shortlist'),
-      offerToJoin: calc('joined', 'offered'),
+      r1ToOffer: buildRatio(mOfferedFunnel, mR1, ovOfferedFunnel, ovR1),
+      offerToJoin: buildRatio(mCohortJoined, mCohortOffered, ovCohortJoined, ovCohortOffered),
     };
-  }, [monthlyMap, selectedYm, compareYm]);
+  }, [monthlyMap, cohortOfferJoinByMonth, selectedYm]);
 
   const isPrevActive = selectedYm === prevCompletedYm;
   const isCurrActive = selectedYm === currCalendarYm;
@@ -1979,19 +2021,15 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
     const deltaText = hasDelta
       ? `${isUp ? '+' : ''}${m.diffPp.toFixed(1)}% ${isUp ? '↑' : '↓'}`
       : '—';
-    const prevShort = compareYm ? shortMonthLabel_(compareYm).split(' ')[0] : 'Prev';
-    const prevText =
-      m.prevRate !== null ? `vs ${prevShort} ${m.prevRate.toFixed(1)}%` : `vs ${prevShort} —`;
-
-    const relNote =
-      m.relPct !== null ? ` (${m.relPct >= 0 ? '+' : ''}${m.relPct.toFixed(1)}% rel)` : '';
+    const overallText =
+      m.overallRate !== null ? `vs Overall ${m.overallRate.toFixed(1)}%` : 'vs Overall —';
 
     const tooltip = [
       `${shortMonthLabel_(selectedYm)}: ${fmt(m.cNum)} ${numLabel} / ${fmt(m.cDen)} ${denLabel} (${rateText})`,
-      `Prev (${shortMonthLabel_(compareYm)}): ${fmt(m.pNum)} / ${fmt(m.pDen)} (${
-        m.prevRate !== null ? `${m.prevRate.toFixed(1)}%` : '—'
+      `Overall: ${fmt(m.oNum)} ${numLabel} / ${fmt(m.oDen)} ${denLabel} (${
+        m.overallRate !== null ? `${m.overallRate.toFixed(1)}%` : '—'
       })`,
-      hasDelta ? `MoM change: ${isUp ? '+' : ''}${m.diffPp.toFixed(1)} pp${relNote}` : null,
+      hasDelta ? `Diff vs Overall: ${isUp ? '+' : ''}${m.diffPp.toFixed(1)} pp` : null,
       'Click to jump to Stage-Wise Funnel',
     ]
       .filter(Boolean)
@@ -2015,41 +2053,41 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
             <strong className="opt6-ticker-val">{rateText}</strong>
             <span className="opt6-ticker-unit">{unitTag}</span>
           </span>
-          <span className="opt6-ticker-prev">{prevText}</span>
+          <span className="opt6-ticker-prev">{overallText}</span>
         </div>
       </button>
     );
   };
 
   return (
-    <div className="opt6-ticker-shell" aria-label="Monthly conversion rate tickers">
+    <div className="opt6-ticker-shell" aria-label="Current month vs overall conversion tickers">
       {renderBadge({
-        title: 'R1 → OFFER',
+        title: 'R1 SHORTLIST → OFFER',
         unitTag: 'CONV',
         m: metrics.r1ToOffer,
-        numLabel: 'offers',
+        numLabel: 'offered',
         denLabel: 'R1 shortlists',
       })}
 
       <div className="opt6-ticker-divider" />
 
       {renderBadge({
-        title: 'OFFER → JOIN',
-        unitTag: 'RATE',
+        title: 'OFFER → JOIN (COHORT)',
+        unitTag: 'RATIO',
         m: metrics.offerToJoin,
-        numLabel: 'joined',
-        denLabel: 'offers',
+        numLabel: 'cohort joined',
+        denLabel: 'offered in month',
       })}
 
       <div className="opt6-ticker-divider" />
 
       <div className="opt6-ticker-controls">
-        <div className="opt6-quick-toggle" role="group" aria-label="Switch between last completed month and current month">
+        <div className="opt6-quick-toggle" role="group" aria-label="Switch between previous month and current month">
           <button
             type="button"
             onClick={() => setSelectedYm(prevCompletedYm)}
             className={isPrevActive ? 'active' : ''}
-            title={`Last completed month (${shortMonthLabel_(prevCompletedYm)})`}
+            title={`Previous month (${shortMonthLabel_(prevCompletedYm)}) vs Overall`}
           >
             Prev
           </button>
@@ -2057,7 +2095,7 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
             type="button"
             onClick={() => setSelectedYm(currCalendarYm)}
             className={isCurrActive ? 'active' : ''}
-            title={`Current month (${shortMonthLabel_(currCalendarYm)})`}
+            title={`Current month (${shortMonthLabel_(currCalendarYm)}) vs Overall`}
           >
             Curr
           </button>
@@ -2066,7 +2104,7 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
         <select
           value={selectedYm}
           onChange={(e) => setSelectedYm(e.target.value)}
-          aria-label="Select conversion month"
+          aria-label="Select month to compare against Overall"
           className="opt6-month-select"
         >
           {monthOptions.map((ym) => (
@@ -9419,18 +9457,19 @@ table.jobs {
                 </div>
 
                 {data && (
-                  <ConversionTickerGroup
-                    funnelAnalytics={data.funnelAnalytics}
-                    selectedBu={bu}
-                    onJumpToFunnel={() => {
-                      setMainSectionTab('reports');
-                      setTimeout(() => {
-                        const el = document.getElementById('recruitment-funnel-section');
-                        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                      }, 60);
-                    }}
-                  />
-                )}
+  <ConversionTickerGroup
+    funnelAnalytics={data.funnelAnalytics}
+    momSeries={data.momSeries || []}
+    selectedBu={bu}
+    onJumpToFunnel={() => {
+      setMainSectionTab('reports');
+      setTimeout(() => {
+        const el = document.getElementById('recruitment-funnel-section');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }}
+  />
+)}
               </div>
             </div>
           </header>
