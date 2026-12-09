@@ -2461,67 +2461,56 @@ function RecruitmentFunnelAndBifurcationSection({
     ];
   }, [visualTotals]);
 
-  // Conversion summary KPIs for right panel
+// Conversion summary KPIs for right panel
   const conversionCards = useMemo(() => {
     const t = visualTotals;
-    const totalNotRated = (t.r1NotRated || 0) + (t.r2NotRated || 0) + (t.r3NotRated || 0);
 
-    const resumeToR1Trend = activeMonths.map((ym) => {
-      const res = getCellVal(ym, 'resumeShortlist');
-      return res > 0 ? (getCellVal(ym, 'r1Tof') / res) * 100 : 0;
-    });
-    const r1ToOfferTrend = activeMonths.map((ym) => {
-      const r1 = getCellVal(ym, 'r1Tof');
-      return r1 > 0 ? (getCellVal(ym, 'offered') / r1) * 100 : 0;
-    });
-    const offerToJoinTrend = activeMonths.map((ym) => {
-      const off = getCellVal(ym, 'offered');
-      return off > 0 ? (getCellVal(ym, 'joined') / off) * 100 : 0;
-    });
-    const notRatedTrend = activeMonths.map(
-      (ym) => getCellVal(ym, 'r1NotRated') + getCellVal(ym, 'r2NotRated') + getCellVal(ym, 'r3NotRated')
-    );
+    const buildTrend = (numKey, denKey) =>
+      activeMonths.map((ym) => {
+        const den = getCellVal(ym, denKey);
+        return den > 0 ? (getCellVal(ym, numKey) / den) * 100 : 0;
+      });
 
     return [
       {
-        key: 'resToR1',
-        label: 'Resume to R1 Rate',
-        value: fmtPct(t.r1Tof, t.resumeShortlist),
-        sub: `${fmt(t.r1Tof)} of ${fmt(t.resumeShortlist)} shortlisted`,
+        key: 'resumeToR1Shortlist',
+        label: 'Resume Shortlist to R1 Shortlist',
+        value: fmtPct(t.r1Shortlist, t.resumeShortlist),
+        sub: `${fmt(t.r1Shortlist)} R1 shortlists of ${fmt(t.resumeShortlist)} resume shortlists`,
         color: '#22d3ee',
         bg: 'linear-gradient(135deg, rgba(8, 145, 178, 0.16) 0%, rgba(15, 23, 42, 0.65) 100%)',
         border: 'rgba(34, 211, 238, 0.32)',
-        trend: resumeToR1Trend,
+        trend: buildTrend('r1Shortlist', 'resumeShortlist'),
       },
       {
-        key: 'r1ToOffer',
-        label: 'R1 to Offer Conversion',
-        value: fmtPct(t.offered, t.r1Tof),
-        sub: `${fmt(t.offered)} offers from ${fmt(t.r1Tof)} R1s`,
+        key: 'resumeToOffer',
+        label: 'Resume Shortlist to Offer',
+        value: fmtPct(t.offered, t.resumeShortlist),
+        sub: `${fmt(t.offered)} offers from ${fmt(t.resumeShortlist)} resume shortlists`,
         color: '#818cf8',
         bg: 'linear-gradient(135deg, rgba(99, 102, 241, 0.16) 0%, rgba(15, 23, 42, 0.65) 100%)',
         border: 'rgba(129, 140, 248, 0.32)',
-        trend: r1ToOfferTrend,
+        trend: buildTrend('offered', 'resumeShortlist'),
       },
       {
-        key: 'offerJoin',
-        label: 'Offer Acceptance / Join Rate',
+        key: 'r1ShortlistToJoin',
+        label: 'R1 Shortlist to Join',
+        value: fmtPct(t.joined, t.r1Shortlist),
+        sub: `${fmt(t.joined)} joined from ${fmt(t.r1Shortlist)} R1 shortlists`,
+        color: '#38bdf8',
+        bg: 'linear-gradient(135deg, rgba(2, 132, 199, 0.16) 0%, rgba(15, 23, 42, 0.65) 100%)',
+        border: 'rgba(56, 189, 248, 0.35)',
+        trend: buildTrend('joined', 'r1Shortlist'),
+      },
+      {
+        key: 'offerToJoin',
+        label: 'Offer to Join',
         value: fmtPct(t.joined, t.offered),
-        sub: `${fmt(t.joined)} joined · ${fmt(t.offerDrop)} dropped`,
+        sub: `${fmt(t.joined)} joined of ${fmt(t.offered)} offered · ${fmt(t.offerDrop)} dropped`,
         color: '#10b981',
         bg: 'linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, rgba(15, 23, 42, 0.65) 100%)',
         border: 'rgba(16, 185, 129, 0.35)',
-        trend: offerToJoinTrend,
-      },
-      {
-        key: 'notRated',
-        label: 'R1–R3 Not Rated Backlog',
-        value: fmt(totalNotRated),
-        sub: `R1: ${fmt(t.r1NotRated)} · R2: ${fmt(t.r2NotRated)} · R3: ${fmt(t.r3NotRated)}`,
-        color: '#f59e0b',
-        bg: 'linear-gradient(135deg, rgba(245, 158, 11, 0.16) 0%, rgba(15, 23, 42, 0.65) 100%)',
-        border: 'rgba(245, 158, 11, 0.35)',
-        trend: notRatedTrend,
+        trend: buildTrend('joined', 'offered'),
       },
     ];
   }, [visualTotals, activeMonths, getCellVal]);
