@@ -8504,7 +8504,102 @@ function mergeFunnelAnalytics(muFa = {}, tetrFa = {}) {
     byBuAndRecruiter,
   };
 }
+/* ---------- Option 2: Dual-Brand Lockup (Masters' Union | TETR) ---------- */
 
+function DualBrandLockup({ activeUnit = 'overall' }) {
+  const [muImgError, setMuImgError] = useState(false);
+  const [tetrImgError, setTetrImgError] = useState(false);
+
+  const muDimmed = activeUnit === 'tetr';
+  const tetrDimmed = activeUnit === 'mu';
+
+  return (
+    <div className="opt6-brand-lockup" aria-label="Masters' Union and TETR">
+      {/* Masters' Union Brand Mark */}
+      <div
+        className="opt6-brand-item"
+        style={{ opacity: muDimmed ? 0.45 : 1, transition: 'opacity 0.16s ease' }}
+        title="Masters' Union"
+      >
+        {!muImgError ? (
+          <img
+            src="/logos/mu-logo.png"
+            alt="Masters' Union"
+            onError={() => setMuImgError(true)}
+            style={{ height: '26px', width: 'auto', objectFit: 'contain', display: 'block' }}
+          />
+        ) : (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M4 17.5L9.5 6.5L12 13L16.5 6.5L20 17.5"
+                stroke="#f8fafc"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.02 }}>
+              <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.02em' }}>
+                masters’
+              </span>
+              <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.02em' }}>
+                union
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <span className="opt6-brand-sep" aria-hidden="true" />
+
+      {/* TETR Brand Mark */}
+      <div
+        className="opt6-brand-item"
+        style={{ opacity: tetrDimmed ? 0.45 : 1, transition: 'opacity 0.16s ease' }}
+        title="TETR College of Business"
+      >
+        {!tetrImgError ? (
+          <img
+            src="/logos/tetr-logo.png"
+            alt="TETR"
+            onError={() => setTetrImgError(true)}
+            style={{ height: '26px', width: 'auto', objectFit: 'contain', display: 'block' }}
+          />
+        ) : (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+            <span
+              style={{
+                width: '22px',
+                height: '22px',
+                borderRadius: '5px',
+                background: '#059669',
+                border: '1px solid rgba(16, 185, 129, 0.6)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#090d16',
+                fontWeight: 900,
+                fontSize: '14px',
+                lineHeight: 1,
+              }}
+            >
+              T
+            </span>
+            <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.05 }}>
+              <span style={{ fontSize: '12px', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.04em' }}>
+                TETR
+              </span>
+              <span style={{ fontSize: '8.5px', fontWeight: 600, color: '#94a3b8', letterSpacing: '0.02em' }}>
+                College of Business
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 /* ---------- main ---------- */
 
 export default function Dashboard({ unitKey = 'overall' }) {
@@ -8879,7 +8974,32 @@ export default function Dashboard({ unitKey = 'overall' }) {
               box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
               flex-shrink: 0;
             }
-
+            /* Option 2: Dual-Brand Lockup in Title Bar */
+.opt6-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 12px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--opt6-border);
+  margin-right: 4px;
+}
+.opt6-brand-item {
+  display: inline-flex;
+  align-items: center;
+}
+.opt6-brand-sep {
+  width: 1px;
+  height: 22px;
+  background: rgba(148, 163, 184, 0.28);
+}
+.opt6-title-sep {
+  width: 1px;
+  height: 24px;
+  background: rgba(148, 163, 184, 0.22);
+  margin: 0 2px;
+}
             /* Compact Segmented Entity Switcher */
             .opt6-entity-seg {
               display: inline-flex;
@@ -9279,6 +9399,8 @@ table.jobs {
               <div className="opt6-header-main">
                 <div className="opt6-brand-stack">
                   <div className="opt6-title-row">
+                    <DualBrandLockup activeUnit={activeUnit} />
+                    <span className="opt6-title-sep" aria-hidden="true" />
                     <h1>Talent Acquisition</h1>
                     <span className="opt6-live-dot" title="Live sheet sync active" />
                     <span style={{ fontSize: '12.5px', color: '#94a3b8', fontWeight: 500 }}>
