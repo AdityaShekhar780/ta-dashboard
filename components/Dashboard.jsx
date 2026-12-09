@@ -1904,7 +1904,7 @@ function MomLineChart({ series, selectedBu, onSelectPoint }) {
   );
 }
 
-/* ---------- Option 6: Header Conversion Ticker Group (FY25-26, FY26-27 & Overall) ---------- */
+/* ---------- Option 6: Header Conversion Ticker Group (Current Month vs. Overall / FY25-26 / FY26-27) ---------- */
 
 function getFyForYm_(ym) {
   if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return 'fy26_27';
@@ -1916,9 +1916,16 @@ function getFyForYm_(ym) {
   return 'fy26_27';
 }
 
+function shortMonthLabel_(ym) {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return '—';
+  const [y, m] = ym.split('-').map(Number);
+  return `${MONTH_NAMES[(m - 1) % 12]} ’${String(y).slice(-2)}`;
+}
+
 function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFunnel }) {
-  // Default to current FY (Dec 2026 -> FY26-27)
-  const [fyFilter, setFyFilter] = useState('fy26_27'); // 'overall' | 'fy25_26' | 'fy26_27'
+  const currCalendarYm = useMemo(() => todayIST().slice(0, 7), []);
+  // Benchmark to compare Current Month against: 'overall' | 'fy25_26' | 'fy26_27'
+  const [benchmarkScope, setBenchmarkScope] = useState('overall');
 
   const monthlyMap = useMemo(() => {
     if (!funnelAnalytics) return {};
@@ -1927,82 +1934,78 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
   }, [funnelAnalytics, selectedBu]);
 
   const metrics = useMemo(() => {
-    const overallTotals = { resumeShortlist: 0, offered: 0, joined: 0 };
-    const fyTotals = { resumeShortlist: 0, offered: 0, joined: 0 };
+    const currBucket = (monthlyMap && monthlyMap[currCalendarYm]) || {};
+    const currTotals = {
+      resumeShortlist: Number(currBucket.resumeShortlist || 0),
+      offered: Number(currBucket.offered || 0),
+      joined: Number(currBucket.joined || 0),
+    };
+
+    const benchTotals = { resumeShortlist: 0, offered: 0, joined: 0 };
 
     Object.entries(monthlyMap || {}).forEach(([ym, bucket]) => {
       if (!/^\d{4}-\d{2}$/.test(ym)) return;
-      const rs = Number(bucket?.resumeShortlist || 0);
-      const off = Number(bucket?.offered || 0);
-      const join = Number(bucket?.joined || 0);
-
-      overallTotals.resumeShortlist += rs;
-      overallTotals.offered += off;
-      overallTotals.joined += join;
-
-      if (fyFilter === 'overall' || getFyForYm_(ym) === fyFilter) {
-        fyTotals.resumeShortlist += rs;
-        fyTotals.offered += off;
-        fyTotals.joined += join;
+      if (benchmarkScope === 'overall' || getFyForYm_(ym) === benchmarkScope) {
+        benchTotals.resumeShortlist += Number(bucket?.resumeShortlist || 0);
+        benchTotals.offered += Number(bucket?.offered || 0);
+        benchTotals.joined += Number(bucket?.joined || 0);
       }
     });
 
-    const activeTotals = fyFilter === 'overall' ? overallTotals : fyTotals;
-
-    const buildRatio = (aNum, aDen, oNum, oDen) => {
-      const rate = aDen > 0 ? (aNum / aDen) * 100 : null;
-      const overallRate = oDen > 0 ? (oNum / oDen) * 100 : null;
+    const buildRatio = (cNum, cDen, bNum, bDen) => {
+      const currRate = cDen > 0 ? (cNum / cDen) * 100 : null;
+      const benchRate = bDen > 0 ? (bNum / bDen) * 100 : null;
       const diffPp =
-        fyFilter !== 'overall' && rate !== null && overallRate !== null
-          ? rate - overallRate
-          : null;
-      return { aNum, aDen, oNum, oDen, rate, overallRate, diffPp };
+        currRate !== null && benchRate !== null ? currRate - benchRate : null;
+      return { cNum, cDen, bNum, bDen, currRate, benchRate, diffPp };
     };
 
     return {
       resumeToOffer: buildRatio(
-        activeTotals.offered,
-        activeTotals.resumeShortlist,
-        overallTotals.offered,
-        overallTotals.resumeShortlist
+        currTotals.offered,
+        currTotals.resumeShortlist,
+        benchTotals.offered,
+        benchTotals.resumeShortlist
       ),
       offerToJoin: buildRatio(
-        activeTotals.joined,
-        activeTotals.offered,
-        overallTotals.joined,
-        overallTotals.offered
+        currTotals.joined,
+        currTotals.offered,
+        benchTotals.joined,
+        benchTotals.offered
       ),
     };
-  }, [monthlyMap, fyFilter]);
+  }, [monthlyMap, currCalendarYm, benchmarkScope]);
 
-  const periodLabel =
-    fyFilter === 'fy25_26' ? 'FY25-26' : fyFilter === 'fy26_27' ? 'FY26-27' : 'Overall';
+  const benchLabel =
+    benchmarkScope === 'fy25_26'
+      ? 'FY25-26'
+      : benchmarkScope === 'fy26_27'
+      ? 'FY26-27'
+      : 'Overall';
+
+  const currMonthText = shortMonthLabel_(currCalendarYm);
 
   const renderBadge = ({ title, unitTag, m, numLabel, denLabel }) => {
-    const hasRate = m.rate !== null;
+    const hasCurr = m.currRate !== null;
+    const hasBench = m.benchRate !== null;
     const hasDelta = m.diffPp !== null;
     const isUp = hasDelta && m.diffPp >= 0;
     const deltaColor = !hasDelta ? '#64748b' : isUp ? '#10b981' : '#f87171';
 
-    const rateText = hasRate ? `${m.rate.toFixed(1)}%` : '—';
+    const rateText = hasCurr ? `${m.currRate.toFixed(1)}%` : '—';
     const deltaText = hasDelta
       ? `${isUp ? '+' : ''}${m.diffPp.toFixed(1)}% ${isUp ? '↑' : '↓'}`
-      : fyFilter === 'overall'
-      ? 'ALL'
       : '—';
-    const compareText =
-      fyFilter === 'overall'
-        ? `${fmt(m.oNum)} / ${fmt(m.oDen)}`
-        : m.overallRate !== null
-        ? `vs Overall ${m.overallRate.toFixed(1)}%`
-        : 'vs Overall —';
+    const compareText = hasBench
+      ? `vs ${benchLabel} ${m.benchRate.toFixed(1)}%`
+      : `vs ${benchLabel} —`;
 
     const tooltip = [
-      `${periodLabel}: ${fmt(m.aNum)} ${numLabel} / ${fmt(m.aDen)} ${denLabel} (${rateText})`,
-      `Overall: ${fmt(m.oNum)} ${numLabel} / ${fmt(m.oDen)} ${denLabel} (${
-        m.overallRate !== null ? `${m.overallRate.toFixed(1)}%` : '—'
+      `Current (${currMonthText}): ${fmt(m.cNum)} ${numLabel} / ${fmt(m.cDen)} ${denLabel} (${rateText})`,
+      `${benchLabel}: ${fmt(m.bNum)} ${numLabel} / ${fmt(m.bDen)} ${denLabel} (${
+        hasBench ? `${m.benchRate.toFixed(1)}%` : '—'
       })`,
-      hasDelta ? `Diff vs Overall: ${isUp ? '+' : ''}${m.diffPp.toFixed(1)} pp` : null,
+      hasDelta ? `Diff vs ${benchLabel}: ${isUp ? '+' : ''}${m.diffPp.toFixed(1)} pp` : null,
       'Click to jump to Stage-Wise Funnel',
     ]
       .filter(Boolean)
@@ -2024,7 +2027,7 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
         <div className="opt6-ticker-bottom">
           <span className="opt6-ticker-main">
             <strong className="opt6-ticker-val">{rateText}</strong>
-            <span className="opt6-ticker-unit">{unitTag}</span>
+            <span className="opt6-ticker-unit">{currMonthText}</span>
           </span>
           <span className="opt6-ticker-prev">{compareText}</span>
         </div>
@@ -2033,7 +2036,7 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
   };
 
   return (
-    <div className="opt6-ticker-shell" aria-label="Financial year conversion tickers">
+    <div className="opt6-ticker-shell" aria-label="Current month vs Overall and FY conversion tickers">
       {renderBadge({
         title: 'RESUME SHORTLIST → OFFER',
         unitTag: 'CONV',
@@ -2054,18 +2057,19 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
 
       <div className="opt6-ticker-divider" />
 
-      <div className="opt6-ticker-controls" role="group" aria-label="Financial Year filter">
+      <div className="opt6-ticker-controls" role="group" aria-label="Compare current month against">
         {[
           { id: 'overall', label: 'Overall' },
           { id: 'fy25_26', label: 'FY25-26' },
           { id: 'fy26_27', label: 'FY26-27' },
         ].map((item) => {
-          const active = fyFilter === item.id;
+          const active = benchmarkScope === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setFyFilter(item.id)}
+              onClick={() => setBenchmarkScope(item.id)}
+              title={`Compare ${currMonthText} against ${item.label}`}
               style={{
                 border: active
                   ? '1px solid rgba(16, 185, 129, 0.7)'
