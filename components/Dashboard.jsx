@@ -5240,7 +5240,7 @@ function ChannelAnalysisSection({
 
   const width = Math.max(trendWidth - 8, trendRows.length > 22 ? trendRows.length * 56 : 0);
   const height = 320;
-  const padL = 46;
+  const padL = channelViewMode === 'cumulative' ? 54 : 46;
   const padR = 28;
   const padT = 36;
   const padB = 42;
@@ -5252,8 +5252,20 @@ function ChannelAnalysisSection({
     ...trendRows.flatMap((d) => [d.overall, d.internalGroup, d.businessReference, d.external, d.refPlusExt])
   );
 
-// Class interval of 30 (0, 30, 60, 90, ...), scaling cleanly if a BU/month goes very high
-  const stepVal = maxVal > 600 ? 60 : 30;
+// Keep 30-step intervals in monthly view; scale cleanly to ~6-8 ticks in Cumulative view
+  const stepVal =
+    channelViewMode === 'cumulative'
+      ? maxVal <= 1000
+        ? 200
+        : maxVal <= 2500
+          ? 500
+          : maxVal <= 5000
+            ? 1000
+            : 2000
+      : maxVal > 600
+        ? 60
+        : 30;
+
   const yMax = Math.ceil(maxVal / stepVal) * stepVal;
   const tickCount = Math.round(yMax / stepVal);
 
