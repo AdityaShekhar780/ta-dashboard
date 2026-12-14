@@ -2395,6 +2395,21 @@ function RecruitmentFunnelAndBifurcationSection({
     const maxVal = Math.max(1, t.tof || 0, t.taShortlist || 0, t.resumeShortlist || 0);
     const barPct = (v) => (v > 0 ? Math.max(4, Math.min(100, Math.sqrt(v / maxVal) * 100)) : 0);
 
+    const buildBadge = (num, den, basisLabel) => {
+      if (!den || den <= 0) {
+        return { convPct: null, isOver100: false, convTitle: basisLabel };
+      }
+      const rawPct = Math.round((num / den) * 1000) / 10;
+      return {
+        convPct: `${rawPct.toFixed(1)}%`,
+        isOver100: rawPct > 100,
+        convTitle: `${basisLabel}: ${fmt(num)} / ${fmt(den)}`,
+      };
+    };
+
+    const r1OfferBase = (t.r1Shortlist || 0) > 0 ? t.r1Shortlist : (t.r1Tof || 0);
+    const r1OfferLabel = (t.r1Shortlist || 0) > 0 ? 'R1 Shortlist → Offer' : 'R1 Interview → Offer';
+
     return [
       {
         key: 'tof',
@@ -2405,6 +2420,7 @@ function RecruitmentFunnelAndBifurcationSection({
         color: '#38bdf8',
         badgeBg: 'rgba(56, 189, 248, 0.16)',
         convPct: null,
+        isOver100: false,
         convTitle: 'Top of Funnel baseline',
       },
       {
@@ -2415,8 +2431,7 @@ function RecruitmentFunnelAndBifurcationSection({
         gradient: 'linear-gradient(90deg, #0284c7 0%, #38bdf8 100%)',
         color: '#38bdf8',
         badgeBg: 'rgba(56, 189, 248, 0.16)',
-        convPct: t.tof > 0 ? fmtPct(t.taShortlist, t.tof) : null,
-        convTitle: 'TA Shortlist / ToF',
+        ...buildBadge(t.taShortlist, t.tof, 'ToF → TA Shortlist'),
       },
       {
         key: 'resumeShortlist',
@@ -2426,8 +2441,7 @@ function RecruitmentFunnelAndBifurcationSection({
         gradient: 'linear-gradient(90deg, #0891b2 0%, #22d3ee 100%)',
         color: '#22d3ee',
         badgeBg: 'rgba(34, 211, 238, 0.16)',
-        convPct: t.taShortlist > 0 ? fmtPct(t.resumeShortlist, t.taShortlist) : null,
-        convTitle: 'Resume Shortlist / TA Shortlist',
+        ...buildBadge(t.resumeShortlist, t.taShortlist, 'TA Shortlist → Resume Shortlist'),
       },
       {
         key: 'r1Tof',
@@ -2437,8 +2451,7 @@ function RecruitmentFunnelAndBifurcationSection({
         gradient: 'linear-gradient(90deg, #6366f1 0%, #818cf8 100%)',
         color: '#818cf8',
         badgeBg: 'rgba(129, 140, 248, 0.18)',
-        convPct: t.resumeShortlist > 0 ? fmtPct(t.r1Tof, t.resumeShortlist) : null,
-        convTitle: 'R1 Interview ToF / Resume Shortlist',
+        ...buildBadge(t.r1Tof, t.resumeShortlist, 'Resume Shortlist → R1 Interview'),
         inlineStats: [
           { label: 'Shortlist', val: t.r1Shortlist },
           { label: 'Reject', val: t.r1Reject },
@@ -2453,8 +2466,7 @@ function RecruitmentFunnelAndBifurcationSection({
         gradient: 'linear-gradient(90deg, #7c3aed 0%, #a78bfa 100%)',
         color: '#a78bfa',
         badgeBg: 'rgba(167, 139, 250, 0.18)',
-        convPct: t.r1Tof > 0 ? fmtPct(t.r2Tof, t.r1Tof) : null,
-        convTitle: 'R2 Interview ToF / R1 Interview ToF',
+        ...buildBadge(t.r2Tof, t.r1Tof, 'R1 Interview → R2 Interview'),
         inlineStats: [
           { label: 'Shortlist', val: t.r2Shortlist },
           { label: 'Reject', val: t.r2Reject },
@@ -2469,8 +2481,9 @@ function RecruitmentFunnelAndBifurcationSection({
         gradient: 'linear-gradient(90deg, #db2777 0%, #f472b6 100%)',
         color: '#f472b6',
         badgeBg: 'rgba(244, 114, 182, 0.18)',
-        convPct: t.r2Tof > 0 ? fmtPct(t.r3Tof, t.r2Tof) : null,
-        convTitle: 'R3 Interview ToF / R2 Interview ToF',
+        convPct: null,
+        isOver100: false,
+        convTitle: 'R3 Interview',
         inlineStats: [
           { label: 'Shortlist', val: t.r3Shortlist },
           { label: 'Reject', val: t.r3Reject },
@@ -2485,8 +2498,7 @@ function RecruitmentFunnelAndBifurcationSection({
         gradient: 'linear-gradient(90deg, #ca8a04 0%, #facc15 100%)',
         color: '#eab308',
         badgeBg: 'rgba(234, 179, 8, 0.18)',
-        convPct: (t.r3Tof || t.r2Tof || t.r1Tof) > 0 ? fmtPct(t.offered, t.r3Tof || t.r2Tof || t.r1Tof) : null,
-        convTitle: t.r3Tof > 0 ? 'Offered / R3 Interview ToF' : 'Offered / Interviews',
+        ...buildBadge(t.offered, r1OfferBase, r1OfferLabel),
         inlineBadge:
           t.offeredCurrentJoining > 0
             ? { text: `Curr. Month Joining ${fmt(t.offeredCurrentJoining)}`, color: '#eab308', bg: 'rgba(234, 179, 8, 0.12)', border: 'rgba(234, 179, 8, 0.35)' }
@@ -2500,8 +2512,7 @@ function RecruitmentFunnelAndBifurcationSection({
         gradient: 'linear-gradient(90deg, #059669 0%, #34d399 100%)',
         color: '#10b981',
         badgeBg: 'rgba(16, 185, 129, 0.18)',
-        convPct: t.offered > 0 ? fmtPct(t.joined, t.offered) : null,
-        convTitle: 'Joined / Offered',
+        ...buildBadge(t.joined, t.offered, 'Offer → Join'),
         inlineBadge:
           t.offerDrop > 0
             ? { text: `Offer Drop ${fmt(t.offerDrop)}`, color: '#f87171', bg: 'rgba(239, 68, 68, 0.12)', border: 'rgba(239, 68, 68, 0.4)' }
@@ -3556,7 +3567,7 @@ function RecruitmentFunnelAndBifurcationSection({
                   </span>
                 </div>
                 <span style={{ fontSize: '11px', color: mutedColor }}>
-                  Step % = conversion from previous stage
+                  Step % = conversion from previous stage · Offer % = Offer ÷ R1 Shortlist · &gt;100% highlighted when stage exceeds baseline
                 </span>
               </div>
 
@@ -3677,7 +3688,7 @@ function RecruitmentFunnelAndBifurcationSection({
                       >
                         {fmt(stage.value)}
                       </strong>
-                      {stage.convPct ? (
+                     {stage.convPct ? (
                         <span
                           title={stage.convTitle}
                           style={{
@@ -3688,8 +3699,9 @@ function RecruitmentFunnelAndBifurcationSection({
                             fontSize: '11px',
                             fontWeight: 700,
                             fontVariantNumeric: 'tabular-nums',
-                            color: stage.color,
-                            background: stage.badgeBg,
+                            color: stage.isOver100 ? '#facc15' : stage.color,
+                            background: stage.isOver100 ? 'rgba(234, 179, 8, 0.16)' : stage.badgeBg,
+                            border: stage.isOver100 ? '1px solid rgba(250, 204, 21, 0.45)' : '1px solid transparent',
                           }}
                         >
                           {stage.convPct}
