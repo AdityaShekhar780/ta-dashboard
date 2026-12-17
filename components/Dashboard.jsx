@@ -4091,6 +4091,14 @@ function CostAndRoiAnalyticsSection({
       const busReferenceJoined = Number(m.busReferenceJoined || 0);
       const externalJoined = Number(m.externalJoined || 0);
 
+      const rawStrength = Number(m.teamStrength || 0);
+      const fallbackStrength = Number(
+        activeCostStore?.teamStrengthByMonth?.[ym] ??
+          costAnalyticsOverall?.teamStrengthByMonth?.[ym] ??
+          0
+      );
+      const teamStrength = rawStrength > 0 ? rawStrength : fallbackStrength;
+
       const teamPayrollCost = joined > 0 ? Number(m.teamPayrollCost || 0) : 0;
       const toolsCost = joined > 0 ? Number(m.toolsCost || 0) : 0;
       const empReferralCost = Number(m.empReferralCost || 0);
@@ -4132,6 +4140,7 @@ function CostAndRoiAnalyticsSection({
         empReferralJoined,
         busReferenceJoined,
         externalJoined,
+        teamStrength,
         teamPayrollCost,
         toolsCost,
         empReferralCost,
@@ -4148,7 +4157,7 @@ function CostAndRoiAnalyticsSection({
         channelMonthlyCtc,
       };
     });
-  }, [displayedMonths, activeMonthlyMap, cphMode]);
+  }, [displayedMonths, activeMonthlyMap, activeCostStore, costAnalyticsOverall, cphMode]);
 
   const summary = useMemo(() => {
     let totalJoined = 0;
@@ -4158,6 +4167,7 @@ function CostAndRoiAnalyticsSection({
     let empReferralJoined = 0;
     let busReferenceJoined = 0;
     let externalJoined = 0;
+    let latestTeamStrength = 0;
 
     let sumPayroll = 0;
     let sumTools = 0;
@@ -4177,6 +4187,10 @@ function CostAndRoiAnalyticsSection({
     });
 
     monthSeries.forEach((m) => {
+      if (m.teamStrength > 0) {
+        latestTeamStrength = m.teamStrength;
+      }
+
       if (m.joined > 0) {
         totalJoined += m.joined;
         totalFulltime += m.joinedFulltime;
@@ -4245,6 +4259,7 @@ function CostAndRoiAnalyticsSection({
       empReferralJoined,
       busReferenceJoined,
       externalJoined,
+      latestTeamStrength,
       sumPayroll,
       sumTools,
       sumEmpRefCost,
@@ -4301,6 +4316,13 @@ function CostAndRoiAnalyticsSection({
       : 'Cost Per Hire (Team Only ₹)';
 
   const postJoinRows = [
+    {
+      key: 'teamStrength',
+      label: 'Team Strength',
+      accent: '#38bdf8',
+      format: (v) => (v === 0 ? '—' : fmt(v)),
+      ytdVal: summary.latestTeamStrength,
+    },
     {
       key: 'teamPayrollCost',
       label: 'TA Team Payroll (Allocated)',
