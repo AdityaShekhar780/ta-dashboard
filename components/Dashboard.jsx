@@ -10659,8 +10659,11 @@ export default function Dashboard({ unitKey = 'overall' }) {
         ...(mu.checks || []),
         ...(tetr.checks || []),
       ],
-      compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.compliance || []),
+compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.compliance || []),
       dailyReport: mu.dailyReport || tetr.dailyReport || null,
+      attrition: (mu.attrition && mu.attrition.records?.length > 0)
+        ? mu.attrition
+        : (tetr.attrition || mu.attrition || null),
     };
   }, [datasets, activeUnit]);
 
@@ -11781,7 +11784,7 @@ table.jobs {
                     { key: 'reports', label: 'Reports', badge: '5 Views' },
                     { key: 'compliance', label: 'Compliance', badge: 'SLA & Audit' },
                     { key: 'daily', label: 'Daily Report', badge: 'Snapshot' },
-                    { id: 'attrition', label: 'Attrition', badge: 'Exits & Retention' },
+                    { key: 'attrition', label: 'Attrition', badge: 'Exits & Retention' },
                   ].map((tab) => {
                     const isActive = mainSectionTab === tab.key;
                     return (
@@ -11877,11 +11880,11 @@ table.jobs {
     <ComplianceSection
       compliance={data.compliance || []}
     />
-  ) : mainSectionTab === 'attrition' ? (
+) : mainSectionTab === 'attrition' ? (
     <AttritionAnalyticsSection
       attritionData={data.attrition}
       momSeries={data.momSeries || []}
-      unitKey={unitKey}
+      unitKey={activeUnit}
       selectedBu={bu}
     />
   ) : (
