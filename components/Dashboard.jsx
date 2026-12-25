@@ -8953,6 +8953,1541 @@ function DualBrandLockup({ activeUnit = 'overall' }) {
 }
 /* ---------- main ---------- */
 
+/* ---------- Attrition & Retention Analytics Section ---------- */
+
+const SALARY_BRACKETS = [
+  'Up to 12 LPA',
+  '12-18 LPA',
+  '18-30 LPA',
+  '30-50 LPA',
+  '50-80 LPA',
+  '80+ LPA',
+];
+
+const TENURE_BUCKETS = [
+  { key: '0-30 Days', color: '#f87171', label: '0–30 Days' },
+  { key: '31-90 Days', color: '#fb923c', label: '31–90 Days' },
+  { key: '91-180 Days', color: '#facc15', label: '91–180 Days' },
+  { key: '6-12 Months', color: '#38bdf8', label: '6–12 Months' },
+  { key: '1-2 Years', color: '#2dd4bf', label: '1–2 Years' },
+  { key: '2+ Years', color: '#34d399', label: '2+ Years' },
+];
+
+const AGE_BAND_ORDER = ['<25', '25-30', '31-35', '36-40', '40+', 'Unknown'];
+
+function formatTenureShort(days) {
+  if (days === null || days === undefined || !Number.isFinite(days)) return '—';
+  if (days < 60) return `${days}d`;
+  if (days < 365) return `${(days / 30.4).toFixed(1)} mos`;
+  return `${(days / 365.25).toFixed(1)} yrs`;
+}
+
+function AttritionAnalyticsSection({
+  attritionData,
+  momSeries = [],
+  unitKey,
+  selectedBu,
+}) {
+  const [periodMode, setPeriodMode] = useState('fy26_27'); // 'fy26_27' | 'fy25_26' | 'all_from_jun25'
+  const [dateBasis, setDateBasis] = useState('exit'); // 'exit' | 'resignation'
+  const [empTypeFilter, setEmpTypeFilter] = useState('all');
+  const [exitTypeFilter, setExitTypeFilter] = useState('all');
+  const [locationFilter, setLocationFilter] = useState('all');
+  const [salaryFilter, setSalaryFilter] = useState('all');
+  const [hotspotTab, setHotspotTab] = useState('department'); // 'department' | 'manager' | 'designation' | 'band'
+  const [taViewTab, setTaViewTab] = useState('channel'); // 'channel' | 'recruiter'
+  const [drillFilter, setDrillFilter] = useState(null); // { type, value, label }
+  const [searchQuery, setSearchQuery] = useState('');
+  const [hoveredMonthIdx, setHoveredMonthIdx] = useState(null);
+  const [showAllRows, setShowAllRows] = useState(false);
+
+  const allRecords = useMemo(() => {
+    return Array.isArray(attritionData?.records) ? attritionData.records : [];
+  }, [attritionData]);
+
+  // Scope records by global Unit (overall / mu / tetr) and Business Unit
+  const scopedRecords = useMemo(() => {
+    return allRecords.filter((r) => {
+      if (unitKey && unitKey !== 'overall' && r.unitKey && r.unitKey !== unitKey) {
+        return false;
+      }
+      if (selectedBu && selectedBu !== 'all' && r.businessUnit !== selectedBu) {
+        return false;
+      }
+      return true;
+    });
+  }, [allRecords, unitKey, selectedBu]);
+
+  const displayedMonths = useMemo(() => {
+    if (periodMode === 'fy26_27') return generateMonthSequence('2026-04', '2027-03');
+    if (periodMode === 'fy25_26') return generateMonthSequence('2025-06', '2026-03');
+    return generateMonthSequence('2025-06', '2027-03');
+  }, [periodMode]);
+
+  const displayedMonthSet = useMemo(() => new Set(displayedMonths), [displayedMonths]);
+
+  const filterOptions = useMemo(() => {
+    const empTypes = new Set();
+    const locations = new Set();
+    let hasSalary = false;
+    scopedRecords.forEach((r) => {
+      if (r.empType && r.empType !== 'Unspecified') empTypes.add(r.empType);
+      if (r.officeLocation && r.officeLocation !== 'Unspecified') locations.add(r.officeLocation);
+      if (r.salaryBracket) hasSalary = true;
+    });
+    return {
+      empTypes: Array.from(empTypes).sort((a, b) => a.localeCompare(b)),
+      locations: Array.from(locations).sort((a, b) => a.localeCompare(b)),
+      hasSalaryData: hasSalary,
+    };
+  }, [scopedRecords]);
+
+  // Period + dropdown filtered records
+  const filteredExits = useMemo(() => {
+    return scopedRecords.filter((r) => {
+      const targetYm = dateBasis === 'exit' ? (r.exitYm || r.dorYm) : (r.dorYm || r.exitYm);
+      if (targetYm && !displayedMonthSet.has(targetYm)) return false;
+      if (!targetYm) return false;
+      if (empTypeFilter !== 'all' && r.empType !== empTypeFilter) return false;
+      if (exitTypeFilter !== 'all' && r.exitType !== exitTypeFilter) return false;
+      if (locationFilter !== 'all' && r.officeLocation !== locationFilter) return false;
+      if (salaryFilter !== 'all' && r.salaryBracket !== salaryFilter) return false;
+      return true;
+    });
+  }, [
+    scopedRecords,
+    dateBasis,
+    displayedMonthSet,
+    empTypeFilter,
+    exitTypeFilter,
+    locationFilter,
+    salaryFilter,
+  ]);
+
+  // Monthly joinings lookup from momSeries (already synced to Unit)
+  const joiningsByMonth = useMemo(() => {
+    const map = {};
+    (momSeries || []).forEach((m) => {
+      if (!m || !m.month) return;
+      if (selectedBu === 'all') {
+        map[m.month] = Number(m.joined || 0);
+      } else {
+        map[m.month] = Number(m.byBu?.[selectedBu]?.joined || 0);
+      }
+    });
+    return map;
+  }, [momSeries, selectedBu]);
+
+  // Monthly trend series: Joinings vs Exits vs Resignations
+  const monthlyTrend = useMemo(() => {
+    const exitsByYm = {};
+    const resByYm = {};
+
+    scopedRecords.forEach((r) => {
+      if (empTypeFilter !== 'all' && r.empType !== empTypeFilter) return;
+      if (exitTypeFilter !== 'all' && r.exitType !== exitTypeFilter) return;
+      if (locationFilter !== 'all' && r.officeLocation !== locationFilter) return;
+      if (salaryFilter !== 'all' && r.salaryBracket !== salaryFilter) return;
+
+      if (r.exitYm && displayedMonthSet.has(r.exitYm)) {
+        exitsByYm[r.exitYm] = (exitsByYm[r.exitYm] || 0) + 1;
+      }
+      if (r.dorYm && displayedMonthSet.has(r.dorYm)) {
+        resByYm[r.dorYm] = (resByYm[r.dorYm] || 0) + 1;
+      }
+    });
+
+    const full = displayedMonths.map((ym) => ({
+      month: ym,
+      label: formatYearMonth(ym),
+      joined: joiningsByMonth[ym] || 0,
+      exits: exitsByYm[ym] || 0,
+      resignations: resByYm[ym] || 0,
+    }));
+
+    let lastActive = -1;
+    for (let i = 0; i < full.length; i++) {
+      if (full[i].joined > 0 || full[i].exits > 0 || full[i].resignations > 0) {
+        lastActive = i;
+      }
+    }
+    return lastActive >= 0 ? full.slice(0, lastActive + 1) : full.slice(0, 6);
+  }, [
+    scopedRecords,
+    displayedMonths,
+    displayedMonthSet,
+    joiningsByMonth,
+    empTypeFilter,
+    exitTypeFilter,
+    locationFilter,
+    salaryFilter,
+  ]);
+
+  // Core KPIs
+  const kpis = useMemo(() => {
+    const totalExits = filteredExits.length;
+    let servingNotice = 0;
+    let infant0to30 = 0;
+    let infant31to90 = 0;
+    let voluntary = 0;
+    let involuntary = 0;
+    let tenureSum = 0;
+    let tenureCount = 0;
+    let noticeSum = 0;
+    let noticeCount = 0;
+    let mismatchCount = 0;
+    let clawbackCount = 0;
+
+    filteredExits.forEach((r) => {
+      if (r.isServingNotice) servingNotice++;
+      if (r.tenureDays !== null && r.tenureDays !== undefined) {
+        tenureSum += r.tenureDays;
+        tenureCount++;
+        if (r.tenureDays <= 30) infant0to30++;
+        else if (r.tenureDays <= 90) infant31to90++;
+      }
+      if (r.noticeDays !== null && r.noticeDays !== undefined) {
+        noticeSum += r.noticeDays;
+        noticeCount++;
+      }
+      if (r.exitType === 'Voluntary') voluntary++;
+      else if (r.exitType === 'Involuntary') involuntary++;
+      if (r.reasonMismatch) mismatchCount++;
+      if (r.agencyClawbackRisk) clawbackCount++;
+    });
+
+    const infantTotal = infant0to30 + infant31to90;
+    const infantPct = totalExits > 0 ? Math.round((infantTotal / totalExits) * 1000) / 10 : 0;
+    const volPct = totalExits > 0 ? Math.round((voluntary / totalExits) * 100) : 0;
+    const involPct = totalExits > 0 ? Math.round((involuntary / totalExits) * 100) : 0;
+    const avgTenureDays = tenureCount > 0 ? Math.round(tenureSum / tenureCount) : null;
+    const avgNoticeDays = noticeCount > 0 ? Math.round(noticeSum / noticeCount) : null;
+
+    const totalJoined = monthlyTrend.reduce((s, m) => s + m.joined, 0);
+    const netFlow = totalJoined - totalExits;
+
+    return {
+      totalExits,
+      servingNotice,
+      infant0to30,
+      infant31to90,
+      infantTotal,
+      infantPct,
+      voluntary,
+      involuntary,
+      volPct,
+      involPct,
+      avgTenureDays,
+      avgNoticeDays,
+      totalJoined,
+      netFlow,
+      mismatchCount,
+      clawbackCount,
+    };
+  }, [filteredExits, monthlyTrend]);
+
+  // Tenure distribution
+  const tenureDist = useMemo(() => {
+    const counts = {};
+    filteredExits.forEach((r) => {
+      counts[r.tenureBucket] = (counts[r.tenureBucket] || 0) + 1;
+    });
+    const total = Math.max(1, filteredExits.length);
+    return TENURE_BUCKETS.map((b) => {
+      const count = counts[b.key] || 0;
+      return {
+        ...b,
+        count,
+        pct: Math.round((count / total) * 1000) / 10,
+      };
+    });
+  }, [filteredExits]);
+
+  // Exit Reason Intelligence (Employee vs Admin side-by-side)
+  const reasonComparison = useMemo(() => {
+    const map = {};
+    const add = (raw, field) => {
+      const label = raw && raw !== 'Unspecified' ? raw : 'Unspecified';
+      if (!map[label]) map[label] = { reason: label, emp: 0, admin: 0 };
+      map[label][field]++;
+    };
+    filteredExits.forEach((r) => {
+      add(r.sepReasonEmp, 'emp');
+      add(r.sepReasonAdmin, 'admin');
+    });
+    const total = Math.max(1, filteredExits.length);
+    return Object.values(map)
+      .sort((a, b) => Math.max(b.emp, b.admin) - Math.max(a.emp, a.admin))
+      .slice(0, 6)
+      .map((item) => ({
+        ...item,
+        empPct: Math.round((item.emp / total) * 100),
+        adminPct: Math.round((item.admin / total) * 100),
+        hasGap: Math.abs(item.emp - item.admin) >= 2 && item.emp > 0 && item.admin > 0,
+      }));
+  }, [filteredExits]);
+
+  // Hotspots Leaderboard (Department / Manager / Designation / Band-Level)
+  const hotspotRows = useMemo(() => {
+    const map = {};
+    filteredExits.forEach((r) => {
+      let key = 'Unspecified';
+      if (hotspotTab === 'department') key = r.department || 'Unspecified';
+      else if (hotspotTab === 'manager') key = r.directManager || 'Unassigned';
+      else if (hotspotTab === 'designation') key = r.designation || '—';
+      else key = r.band && r.band !== '—' ? `${r.band}${r.jobLevel && r.jobLevel !== '—' ? ` · ${r.jobLevel}` : ''}` : (r.jobLevel || 'Unspecified');
+
+      if (!map[key]) {
+        map[key] = { label: key, exits: 0, infant: 0, tenureSum: 0, tenureCnt: 0 };
+      }
+      map[key].exits++;
+      if (r.tenureDays !== null && r.tenureDays <= 90) map[key].infant++;
+      if (r.tenureDays !== null) {
+        map[key].tenureSum += r.tenureDays;
+        map[key].tenureCnt++;
+      }
+    });
+    return Object.values(map)
+      .sort((a, b) => b.exits - a.exits || b.infant - a.infant)
+      .slice(0, 8)
+      .map((row) => ({
+        ...row,
+        avgTenureDays: row.tenureCnt > 0 ? Math.round(row.tenureSum / row.tenureCnt) : null,
+      }));
+  }, [filteredExits, hotspotTab]);
+
+  // TA Quality-of-Hire (Channel / Recruiter linked from Master Offered)
+  const taQualityRows = useMemo(() => {
+    const map = {};
+    let linkedCount = 0;
+    filteredExits.forEach((r) => {
+      const key =
+        taViewTab === 'channel'
+          ? (r.hiringChannel || '')
+          : (r.hiringRecruiter && r.hiringRecruiter !== '—' ? r.hiringRecruiter : '');
+      if (!key) return;
+      linkedCount++;
+      if (!map[key]) map[key] = { label: key, exits: 0, infant: 0, clawback: 0 };
+      map[key].exits++;
+      if (r.tenureDays !== null && r.tenureDays <= 90) map[key].infant++;
+      if (r.agencyClawbackRisk) map[key].clawback++;
+    });
+    const rows = Object.values(map)
+      .sort((a, b) => b.infant - a.infant || b.exits - a.exits)
+      .slice(0, 7);
+    return { linkedCount, rows };
+  }, [filteredExits, taViewTab]);
+
+  // Salary Bracket Distribution (strictly from Attrition tab)
+  const salaryDist = useMemo(() => {
+    const counts = {};
+    const infants = {};
+    let populated = 0;
+    filteredExits.forEach((r) => {
+      if (!r.salaryBracket) return;
+      populated++;
+      counts[r.salaryBracket] = (counts[r.salaryBracket] || 0) + 1;
+      if (r.tenureDays !== null && r.tenureDays <= 90) {
+        infants[r.salaryBracket] = (infants[r.salaryBracket] || 0) + 1;
+      }
+    });
+    const denom = Math.max(1, populated);
+    return {
+      populated,
+      rows: SALARY_BRACKETS.map((b) => {
+        const count = counts[b] || 0;
+        return {
+          bracket: b,
+          count,
+          infant: infants[b] || 0,
+          pct: Math.round((count / denom) * 1000) / 10,
+        };
+      }),
+    };
+  }, [filteredExits]);
+
+  // Demographics Snapshot (Gender + Age Band)
+  const demographics = useMemo(() => {
+    const gMap = {};
+    const aMap = {};
+    filteredExits.forEach((r) => {
+      const g = r.gender || 'Unspecified';
+      gMap[g] = (gMap[g] || 0) + 1;
+      const a = r.ageBand || 'Unknown';
+      aMap[a] = (aMap[a] || 0) + 1;
+    });
+    const total = Math.max(1, filteredExits.length);
+    return {
+      gender: Object.entries(gMap)
+        .map(([label, count]) => ({ label, count, pct: Math.round((count / total) * 100) }))
+        .sort((a, b) => b.count - a.count),
+      age: AGE_BAND_ORDER.filter((k) => aMap[k] > 0).map((label) => ({
+        label,
+        count: aMap[label],
+        pct: Math.round((aMap[label] / total) * 100),
+      })),
+    };
+  }, [filteredExits]);
+
+  // Exit Register table rows (applies interactive drillFilter + search)
+  const tableRows = useMemo(() => {
+    const q = norm(searchQuery);
+    return filteredExits
+      .filter((r) => {
+        if (drillFilter) {
+          if (drillFilter.type === 'month') {
+            const ym = dateBasis === 'exit' ? (r.exitYm || r.dorYm) : (r.dorYm || r.exitYm);
+            if (ym !== drillFilter.value) return false;
+          } else if (drillFilter.type === 'tenure' && r.tenureBucket !== drillFilter.value) {
+            return false;
+          } else if (drillFilter.type === 'reason') {
+            if (r.sepReasonEmp !== drillFilter.value && r.sepReasonAdmin !== drillFilter.value) return false;
+          } else if (drillFilter.type === 'mismatch' && !r.reasonMismatch) {
+            return false;
+          } else if (drillFilter.type === 'department' && r.department !== drillFilter.value) {
+            return false;
+          } else if (drillFilter.type === 'manager' && r.directManager !== drillFilter.value) {
+            return false;
+          } else if (drillFilter.type === 'designation' && r.designation !== drillFilter.value) {
+            return false;
+          } else if (drillFilter.type === 'band') {
+            const key = r.band && r.band !== '—' ? `${r.band}${r.jobLevel && r.jobLevel !== '—' ? ` · ${r.jobLevel}` : ''}` : (r.jobLevel || 'Unspecified');
+            if (key !== drillFilter.value) return false;
+          } else if (drillFilter.type === 'channel' && r.hiringChannel !== drillFilter.value) {
+            return false;
+          } else if (drillFilter.type === 'recruiter' && r.hiringRecruiter !== drillFilter.value) {
+            return false;
+          } else if (drillFilter.type === 'clawback' && !r.agencyClawbackRisk) {
+            return false;
+          } else if (drillFilter.type === 'salary' && r.salaryBracket !== drillFilter.value) {
+            return false;
+          }
+        }
+        if (q) {
+          const hay = norm(
+            `${r.empId} ${r.fullName} ${r.businessUnit} ${r.department} ${r.designation} ${r.directManager} ${r.deactivationReason} ${r.sepReasonEmp} ${r.sepReasonAdmin} ${r.salaryBracket} ${r.hiringChannel}`
+          );
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => String(b.exitDate || b.dor || '').localeCompare(String(a.exitDate || a.dor || '')));
+  }, [filteredExits, drillFilter, dateBasis, searchQuery]);
+
+  const visibleTableRows = showAllRows ? tableRows : tableRows.slice(0, 25);
+
+  const toggleDrill = (type, value, label) => {
+    setDrillFilter((prev) =>
+      prev && prev.type === type && prev.value === value ? null : { type, value, label }
+    );
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      'Employee Id', 'Full Name', 'Business Unit', 'Department', 'Designation',
+      'Direct Manager', 'Employee Type', 'Band', 'Location', 'Salary Bracket',
+      'Date Of Joining', 'Date Of Resignation', 'Date Of Exit', 'Tenure (Days)',
+      'Notice (Days)', 'Exit Type', 'Deactivation Reason', 'Employee Reason',
+      'Admin Reason', 'Hiring Channel', 'Status',
+    ];
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [
+      headers.map(esc).join(','),
+      ...tableRows.map((r) =>
+        [
+          r.empId, r.fullName, r.businessUnit, r.department, r.designation,
+          r.directManager, r.empType, r.band, r.officeLocation, r.salaryBracket || '',
+          r.doj, r.dor, r.exitDate, r.tenureDays ?? '',
+          r.noticeDays ?? '', r.exitType, r.deactivationReason, r.sepReasonEmp,
+          r.sepReasonAdmin, r.hiringChannel || '', r.empStatus,
+        ].map(esc).join(',')
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ta-attrition-${periodMode}-${todayIST()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const cardBg = 'rgba(255, 255, 255, 0.03)';
+  const subCardBg = 'rgba(15, 23, 42, 0.58)';
+  const borderColor = 'rgba(255, 255, 255, 0.1)';
+  const rowBorder = '1px solid rgba(255, 255, 255, 0.055)';
+  const textColor = '#f1f5f9';
+  const mutedColor = '#94a3b8';
+  const stickyBg = '#0d1526';
+  const headerBg = 'rgba(30, 41, 59, 0.78)';
+
+  const maxTrendBar = Math.max(
+    5,
+    ...monthlyTrend.flatMap((m) => [m.joined, m.exits, m.resignations])
+  );
+
+  return (
+    <section
+      className="panel"
+      style={{
+        marginTop: '20px',
+        padding: '22px',
+        borderRadius: '14px',
+        background: cardBg,
+        border: `1px solid ${borderColor}`,
+        color: textColor,
+        boxSizing: 'border-box',
+        width: '100%',
+        maxWidth: '100%',
+        overflow: 'hidden',
+        fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+      }}
+    >
+      <style jsx>{`
+        .attr-kpi-grid {
+          display: grid;
+          grid-template-columns: repeat(5, minmax(0, 1fr));
+          gap: 12px;
+          margin-bottom: 18px;
+        }
+        .attr-top-charts {
+          display: grid;
+          grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
+          gap: 16px;
+          margin-bottom: 16px;
+        }
+        .attr-mid-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 16px;
+          margin-bottom: 16px;
+        }
+        .attr-table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 12.5px;
+        }
+        .attr-table thead th {
+          background: ${headerBg};
+          color: #94a3b8;
+          font-weight: 700;
+          font-size: 11px;
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+          padding: 10px 12px;
+          border-bottom: 1px solid ${borderColor};
+          white-space: nowrap;
+          text-align: left;
+        }
+        .attr-table tbody td {
+          padding: 9px 12px;
+          border-bottom: ${rowBorder};
+          white-space: nowrap;
+        }
+        .attr-table tbody tr:hover td {
+          background: rgba(56, 189, 248, 0.06);
+        }
+        @media (max-width: 1200px) {
+          .attr-kpi-grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+          }
+        }
+        @media (max-width: 1024px) {
+          .attr-top-charts,
+          .attr-mid-grid {
+            grid-template-columns: minmax(0, 1fr);
+          }
+        }
+        @media (max-width: 680px) {
+          .attr-kpi-grid {
+            grid-template-columns: minmax(0, 1fr);
+          }
+        }
+      `}</style>
+
+      {/* Header & Controls */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+          gap: '14px',
+          marginBottom: '18px',
+        }}
+      >
+        <div>
+          <p className="kicker" style={{ marginBottom: '3px' }}>
+            Exit Diagnostics, Early Attrition &amp; Retention Hotspots
+          </p>
+          <h2 style={{ margin: 0, fontSize: '21px', letterSpacing: '-0.02em' }}>
+            Attrition &amp; Retention Analytics
+          </h2>
+          <p className="muted" style={{ margin: '4px 0 0', fontSize: '12.5px' }}>
+            {selectedBu === 'all' ? 'All Business Units' : selectedBu} ·{' '}
+            {dateBasis === 'exit' ? 'Grouped by Exit Date' : 'Grouped by Resignation Date'} ·{' '}
+            Click any chart bar or hotspot row to filter the Exit Register below
+          </p>
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              padding: '3px',
+              borderRadius: '8px',
+              background: 'rgba(255,255,255,0.06)',
+              border: `1px solid ${borderColor}`,
+            }}
+          >
+            {[
+              { id: 'exit', label: 'By Exit Date' },
+              { id: 'resignation', label: 'By Resignation Date' },
+            ].map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                onClick={() => setDateBasis(b.id)}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: '6px',
+                  border: 'none',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  background: dateBasis === b.id ? '#0284c7' : 'transparent',
+                  color: dateBasis === b.id ? '#ffffff' : '#cbd5e1',
+                }}
+              >
+                {b.label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={periodMode}
+            onChange={(e) => setPeriodMode(e.target.value)}
+            aria-label="Select Attrition Period"
+            style={{
+              height: '36px',
+              padding: '0 10px',
+              borderRadius: '8px',
+              background: 'rgba(255,255,255,0.06)',
+              color: 'inherit',
+              border: '1px solid rgba(234, 179, 8, 0.5)',
+              fontWeight: 600,
+              fontSize: '12px',
+              cursor: 'pointer',
+            }}
+          >
+            <option value="fy26_27" style={{ background: '#0f172a', color: '#fff' }}>
+              FY 2026–27 (Apr ’26 – Mar ’27)
+            </option>
+            <option value="fy25_26" style={{ background: '#0f172a', color: '#fff' }}>
+              FY 2025–26 (Jun ’25 – Mar ’26)
+            </option>
+            <option value="all_from_jun25" style={{ background: '#0f172a', color: '#fff' }}>
+              All Months (Jun ’25 – Mar ’27)
+            </option>
+          </select>
+
+          <select
+            value={exitTypeFilter}
+            onChange={(e) => setExitTypeFilter(e.target.value)}
+            aria-label="Filter by Exit Type"
+            style={{
+              height: '36px',
+              padding: '0 10px',
+              borderRadius: '8px',
+              background: 'rgba(255,255,255,0.06)',
+              color: 'inherit',
+              border: `1px solid ${borderColor}`,
+              fontWeight: 600,
+              fontSize: '12px',
+              cursor: 'pointer',
+            }}
+          >
+            <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Exit Type: All</option>
+            <option value="Voluntary" style={{ background: '#0f172a', color: '#fff' }}>Voluntary</option>
+            <option value="Involuntary" style={{ background: '#0f172a', color: '#fff' }}>Involuntary</option>
+          </select>
+
+          {filterOptions.empTypes.length > 0 && (
+            <select
+              value={empTypeFilter}
+              onChange={(e) => setEmpTypeFilter(e.target.value)}
+              aria-label="Filter by Employee Type"
+              style={{
+                height: '36px',
+                padding: '0 10px',
+                borderRadius: '8px',
+                background: 'rgba(255,255,255,0.06)',
+                color: 'inherit',
+                border: `1px solid ${borderColor}`,
+                fontWeight: 600,
+                fontSize: '12px',
+                cursor: 'pointer',
+              }}
+            >
+              <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Emp Type: All</option>
+              {filterOptions.empTypes.map((t) => (
+                <option key={t} value={t} style={{ background: '#0f172a', color: '#fff' }}>{t}</option>
+              ))}
+            </select>
+          )}
+
+          {filterOptions.locations.length > 0 && (
+            <select
+              value={locationFilter}
+              onChange={(e) => setLocationFilter(e.target.value)}
+              aria-label="Filter by Location"
+              style={{
+                height: '36px',
+                padding: '0 10px',
+                borderRadius: '8px',
+                background: 'rgba(255,255,255,0.06)',
+                color: 'inherit',
+                border: `1px solid ${borderColor}`,
+                fontWeight: 600,
+                fontSize: '12px',
+                cursor: 'pointer',
+              }}
+            >
+              <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Location: All</option>
+              {filterOptions.locations.map((loc) => (
+                <option key={loc} value={loc} style={{ background: '#0f172a', color: '#fff' }}>{loc}</option>
+              ))}
+            </select>
+          )}
+
+          <select
+            value={salaryFilter}
+            onChange={(e) => setSalaryFilter(e.target.value)}
+            disabled={!filterOptions.hasSalaryData}
+            aria-label="Filter by Salary Bracket"
+            title={
+              filterOptions.hasSalaryData
+                ? 'Filter exits by Salary Bracket'
+                : 'Add Salary Bracket values in the Attrition tab to enable this filter'
+            }
+            style={{
+              height: '36px',
+              padding: '0 10px',
+              borderRadius: '8px',
+              background: 'rgba(255,255,255,0.06)',
+              color: filterOptions.hasSalaryData ? 'inherit' : mutedColor,
+              border: `1px solid ${borderColor}`,
+              fontWeight: 600,
+              fontSize: '12px',
+              opacity: filterOptions.hasSalaryData ? 1 : 0.55,
+              cursor: filterOptions.hasSalaryData ? 'pointer' : 'not-allowed',
+            }}
+          >
+            <option value="all" style={{ background: '#0f172a', color: '#fff' }}>
+              {filterOptions.hasSalaryData ? 'Salary Bracket: All' : 'Salary Bracket (No data yet)'}
+            </option>
+            {SALARY_BRACKETS.map((b) => (
+              <option key={b} value={b} style={{ background: '#0f172a', color: '#fff' }}>{b}</option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={tableRows.length === 0}
+            style={{
+              height: '36px',
+              padding: '0 12px',
+              borderRadius: '8px',
+              background: 'rgba(16, 185, 129, 0.14)',
+              border: '1px solid rgba(16, 185, 129, 0.45)',
+              color: '#34d399',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: tableRows.length > 0 ? 'pointer' : 'not-allowed',
+              opacity: tableRows.length > 0 ? 1 : 0.45,
+            }}
+          >
+            Export CSV
+          </button>
+        </div>
+      </div>
+
+      {allRecords.length === 0 ? (
+        <div
+          style={{
+            padding: '48px 24px',
+            textAlign: 'center',
+            borderRadius: '12px',
+            background: subCardBg,
+            border: `1px dashed ${borderColor}`,
+          }}
+        >
+          <h3 style={{ margin: '0 0 8px', fontSize: '16px' }}>No Attrition Data Published Yet</h3>
+          <p style={{ margin: 0, fontSize: '13px', color: mutedColor }}>
+            Add an <code>Attrition</code> tab to your <strong>TA data</strong> Google Sheet with your exit headers and run{' '}
+            <strong>TA Dashboard → Publish now</strong> to populate this view.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* 5 Executive KPI Cards */}
+          <div className="attr-kpi-grid">
+            <div style={{ padding: '15px 16px', borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}` }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
+                  Total Exits
+                </span>
+                {kpis.servingNotice > 0 && (
+                  <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: 'rgba(234, 179, 8, 0.14)', color: '#facc15', border: '1px solid rgba(250, 204, 21, 0.35)' }}>
+                    {fmt(kpis.servingNotice)} Serving Notice
+                  </span>
+                )}
+              </div>
+              <div style={{ fontSize: '27px', fontWeight: 800, marginTop: '6px', fontVariantNumeric: 'tabular-nums' }}>
+                {fmt(kpis.totalExits)}
+              </div>
+              <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
+                In selected period &amp; filters
+              </div>
+            </div>
+
+            <div style={{ padding: '15px 16px', borderRadius: '12px', background: subCardBg, border: '1px solid rgba(248, 113, 113, 0.38)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
+                  Infant Attrition (≤90d)
+                </span>
+                <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: 'rgba(248, 113, 113, 0.16)', color: '#f87171' }}>
+                  {kpis.infantPct}%
+                </span>
+              </div>
+              <div style={{ fontSize: '27px', fontWeight: 800, marginTop: '6px', color: '#f87171', fontVariantNumeric: 'tabular-nums' }}>
+                {fmt(kpis.infantTotal)}
+              </div>
+              <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
+                0–30d: <strong style={{ color: '#fca5a5' }}>{fmt(kpis.infant0to30)}</strong> · 31–90d:{' '}
+                <strong style={{ color: '#fdba74' }}>{fmt(kpis.infant31to90)}</strong>
+              </div>
+            </div>
+
+            <div style={{ padding: '15px 16px', borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}` }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
+                Voluntary vs Involuntary
+              </div>
+              <div style={{ fontSize: '24px', fontWeight: 800, marginTop: '7px', fontVariantNumeric: 'tabular-nums' }}>
+                <span style={{ color: '#38bdf8' }}>{kpis.volPct}%</span>
+                <span style={{ color: mutedColor, fontSize: '16px', margin: '0 6px' }}>/</span>
+                <span style={{ color: '#f87171' }}>{kpis.involPct}%</span>
+              </div>
+              <div style={{ display: 'flex', height: '5px', borderRadius: '999px', overflow: 'hidden', background: 'rgba(255,255,255,0.08)', marginTop: '7px', gap: '2px' }}>
+                <div style={{ width: `${kpis.volPct}%`, background: '#38bdf8' }} />
+                <div style={{ width: `${kpis.involPct}%`, background: '#f87171' }} />
+              </div>
+              <div style={{ fontSize: '11px', color: mutedColor, marginTop: '4px' }}>
+                {fmt(kpis.voluntary)} Voluntary · {fmt(kpis.involuntary)} Involuntary
+              </div>
+            </div>
+
+            <div style={{ padding: '15px 16px', borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}` }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
+                Avg Tenure &amp; Notice
+              </div>
+              <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#e2e8f0', fontVariantNumeric: 'tabular-nums' }}>
+                {formatTenureShort(kpis.avgTenureDays)}
+              </div>
+              <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
+                Avg Notice Served:{' '}
+                <strong style={{ color: '#38bdf8' }}>
+                  {kpis.avgNoticeDays !== null ? `${kpis.avgNoticeDays}d` : '—'}
+                </strong>
+              </div>
+            </div>
+
+            <div
+              style={{
+                padding: '15px 16px',
+                borderRadius: '12px',
+                background: subCardBg,
+                border: `1px solid ${kpis.netFlow >= 0 ? 'rgba(52, 211, 153, 0.4)' : 'rgba(248, 113, 113, 0.4)'}`,
+              }}
+            >
+              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
+                Net Headcount Flow
+              </div>
+              <div
+                style={{
+                  fontSize: '27px',
+                  fontWeight: 800,
+                  marginTop: '6px',
+                  color: kpis.netFlow >= 0 ? '#34d399' : '#f87171',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {kpis.netFlow >= 0 ? `+${fmt(kpis.netFlow)}` : fmt(kpis.netFlow)}
+              </div>
+              <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
+                {fmt(kpis.totalJoined)} Joined vs {fmt(kpis.totalExits)} Exited
+              </div>
+            </div>
+          </div>
+
+          {/* Row 1: MoM Joinings vs Exits Trend + Tenure-at-Exit Distribution */}
+          <div className="attr-top-charts">
+            <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px', minWidth: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>MoM Joinings vs. Exits &amp; Resignations</h3>
+                  <span style={{ fontSize: '11.5px', color: mutedColor }}>
+                    Click a month column to filter the Exit Register
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '11.5px', fontWeight: 600 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#38bdf8' }}>
+                    <span style={{ width: '9px', height: '9px', borderRadius: '2px', background: '#38bdf8' }} />
+                    Joinings
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#f87171' }}>
+                    <span style={{ width: '9px', height: '9px', borderRadius: '2px', background: '#f87171' }} />
+                    Exits
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#facc15' }}>
+                    <span style={{ width: '10px', height: '2px', borderTop: '2px dashed #facc15' }} />
+                    Resignations
+                  </span>
+                </div>
+              </div>
+
+              {hoveredMonthIdx !== null && monthlyTrend[hoveredMonthIdx] && (
+                <div style={{ fontSize: '11.5px', marginBottom: '6px', color: '#cbd5e1' }}>
+                  <strong>{monthlyTrend[hoveredMonthIdx].label}</strong> · Joined:{' '}
+                  <strong style={{ color: '#38bdf8' }}>{fmt(monthlyTrend[hoveredMonthIdx].joined)}</strong> · Exits:{' '}
+                  <strong style={{ color: '#f87171' }}>{fmt(monthlyTrend[hoveredMonthIdx].exits)}</strong> · Resignations:{' '}
+                  <strong style={{ color: '#facc15' }}>{fmt(monthlyTrend[hoveredMonthIdx].resignations)}</strong> · Net:{' '}
+                  <strong style={{ color: monthlyTrend[hoveredMonthIdx].joined - monthlyTrend[hoveredMonthIdx].exits >= 0 ? '#34d399' : '#f87171' }}>
+                    {monthlyTrend[hoveredMonthIdx].joined - monthlyTrend[hoveredMonthIdx].exits >= 0 ? '+' : ''}
+                    {fmt(monthlyTrend[hoveredMonthIdx].joined - monthlyTrend[hoveredMonthIdx].exits)}
+                  </strong>
+                </div>
+              )}
+
+              <div style={{ width: '100%', overflowX: 'auto' }}>
+                {(() => {
+                  const svgW = Math.max(600, monthlyTrend.length * 76);
+                  const svgH = 225;
+                  const padL = 36;
+                  const padR = 16;
+                  const padT = 22;
+                  const padB = 34;
+                  const plotW = svgW - padL - padR;
+                  const plotH = svgH - padT - padB;
+                  const colW = plotW / Math.max(1, monthlyTrend.length);
+                  const barW = Math.min(22, colW * 0.34);
+                  const yPos = (v) => padT + plotH - (v / maxTrendBar) * plotH;
+
+                  const resPts = monthlyTrend.map((m, idx) => ({
+                    x: padL + idx * colW + colW / 2,
+                    y: yPos(m.resignations),
+                    val: m.resignations,
+                    month: m.month,
+                  }));
+                  const resPath = resPts
+                    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+                    .join(' ');
+
+                  return (
+                    <svg
+                      viewBox={`0 0 ${svgW} ${svgH}`}
+                      style={{ width: '100%', minWidth: `${svgW}px`, height: '225px', display: 'block' }}
+                      onMouseLeave={() => setHoveredMonthIdx(null)}
+                    >
+                      {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+                        const val = Math.round(maxTrendBar * t);
+                        const y = yPos(val);
+                        return (
+                          <g key={t}>
+                            <line x1={padL} y1={y} x2={svgW - padR} y2={y} stroke="rgba(255,255,255,0.07)" strokeDasharray="3 3" />
+                            <text x={padL - 6} y={y + 3} textAnchor="end" fill={mutedColor} fontSize="10">{val}</text>
+                          </g>
+                        );
+                      })}
+
+                      {monthlyTrend.map((m, idx) => {
+                        const cx = padL + idx * colW + colW / 2;
+                        const jY = yPos(m.joined);
+                        const eY = yPos(m.exits);
+                        const isSelected = drillFilter?.type === 'month' && drillFilter?.value === m.month;
+
+                        return (
+                          <g
+                            key={m.month}
+                            style={{ cursor: 'pointer' }}
+                            onMouseEnter={() => setHoveredMonthIdx(idx)}
+                            onClick={() => toggleDrill('month', m.month, `Month: ${m.label}`)}
+                          >
+                            {isSelected && (
+                              <rect x={cx - colW / 2 + 2} y={padT} width={colW - 4} height={plotH} rx="6" fill="rgba(56, 189, 248, 0.1)" />
+                            )}
+                            <rect
+                              x={cx - barW - 2}
+                              y={jY}
+                              width={barW}
+                              height={Math.max(0, padT + plotH - jY)}
+                              rx="3"
+                              fill="rgba(56, 189, 248, 0.78)"
+                            />
+                            {m.joined > 0 && (
+                              <text x={cx - barW / 2 - 2} y={Math.max(12, jY - 4)} textAnchor="middle" fill="#38bdf8" fontSize="9.5" fontWeight="700">
+                                {m.joined}
+                              </text>
+                            )}
+                            <rect
+                              x={cx + 2}
+                              y={eY}
+                              width={barW}
+                              height={Math.max(0, padT + plotH - eY)}
+                              rx="3"
+                              fill="rgba(248, 113, 113, 0.85)"
+                            />
+                            {m.exits > 0 && (
+                              <text x={cx + barW / 2 + 2} y={Math.max(12, eY - 4)} textAnchor="middle" fill="#fca5a5" fontSize="9.5" fontWeight="700">
+                                {m.exits}
+                              </text>
+                            )}
+                            <text x={cx} y={svgH - 12} textAnchor="middle" fill={isSelected ? '#38bdf8' : mutedColor} fontSize="10.5" fontWeight={isSelected ? '700' : '500'}>
+                              {m.label}
+                            </text>
+                          </g>
+                        );
+                      })}
+
+                      {resPts.length > 1 && (
+                        <path d={resPath} fill="none" stroke="#facc15" strokeWidth="2" strokeDasharray="4 3" />
+                      )}
+                      {resPts.map((p) => (
+                        <circle key={`res-${p.month}`} cx={p.x} cy={p.y} r="3.5" fill="#facc15" stroke="#0f172a" strokeWidth="1.2" />
+                      ))}
+                    </svg>
+                  );
+                })()}
+              </div>
+            </div>
+
+            {/* Tenure-at-Exit Distribution */}
+            <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Tenure-at-Exit Distribution</h3>
+                <span style={{ fontSize: '11.5px', color: mutedColor }}>Early attrition risk bands · click to filter</span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '11px', marginTop: '14px' }}>
+                  {tenureDist.map((b) => {
+                    const active = drillFilter?.type === 'tenure' && drillFilter?.value === b.key;
+                    return (
+                      <div
+                        key={b.key}
+                        onClick={() => toggleDrill('tenure', b.key, `Tenure: ${b.label}`)}
+                        style={{
+                          cursor: 'pointer',
+                          padding: '4px 6px',
+                          borderRadius: '7px',
+                          background: active ? 'rgba(56, 189, 248, 0.12)' : 'transparent',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
+                          <span style={{ color: active ? '#ffffff' : '#cbd5e1', fontWeight: 600 }}>{b.label}</span>
+                          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <strong style={{ color: b.color }}>{fmt(b.count)}</strong>{' '}
+                            <span style={{ color: mutedColor, fontSize: '11px' }}>({b.pct}%)</span>
+                          </span>
+                        </div>
+                        <div style={{ width: '100%', height: '7px', borderRadius: '999px', background: 'rgba(255,255,255,0.07)', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.min(100, b.pct)}%`, height: '100%', borderRadius: '999px', background: b.color }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Compact Demographics Footer */}
+              <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: `1px solid ${borderColor}`, display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', fontSize: '11px' }}>
+                <span style={{ color: mutedColor, fontWeight: 700 }}>Demographics:</span>
+                {demographics.gender.slice(0, 3).map((g) => (
+                  <span key={g.label} style={{ padding: '2px 7px', borderRadius: '6px', background: 'rgba(255,255,255,0.05)', color: '#cbd5e1' }}>
+                    {g.label}: <strong>{g.pct}%</strong>
+                  </span>
+                ))}
+                {demographics.age.slice(0, 3).map((a) => (
+                  <span key={a.label} style={{ padding: '2px 7px', borderRadius: '6px', background: 'rgba(56, 189, 248, 0.08)', color: '#93c5fd' }}>
+                    Age {a.label}: <strong>{a.count}</strong>
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Row 2: Exit Reason Intelligence + Org & Manager Hotspots */}
+          <div className="attr-mid-grid">
+            <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Exit Reason Intelligence (Employee vs. Admin)</h3>
+                  <span style={{ fontSize: '11.5px', color: mutedColor }}>Blue = Employee Cited · Coral = Admin Recorded</span>
+                </div>
+                {kpis.mismatchCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => toggleDrill('mismatch', 'true', 'Reason Mismatches')}
+                    style={{
+                      padding: '3px 9px',
+                      borderRadius: '999px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      background: drillFilter?.type === 'mismatch' ? 'rgba(248, 113, 113, 0.28)' : 'rgba(248, 113, 113, 0.14)',
+                      border: '1px solid rgba(248, 113, 113, 0.45)',
+                      color: '#fca5a5',
+                    }}
+                  >
+                    {fmt(kpis.mismatchCount)} Reason Mismatches
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {reasonComparison.map((item) => {
+                  const active = drillFilter?.type === 'reason' && drillFilter?.value === item.reason;
+                  return (
+                    <div
+                      key={item.reason}
+                      onClick={() => toggleDrill('reason', item.reason, `Reason: ${item.reason}`)}
+                      style={{
+                        cursor: 'pointer',
+                        padding: '5px 7px',
+                        borderRadius: '8px',
+                        background: active ? 'rgba(56, 189, 248, 0.12)' : 'transparent',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '12px', marginBottom: '5px' }}>
+                        <span style={{ fontWeight: 600, color: '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {item.reason}
+                        </span>
+                        <span style={{ fontSize: '11px', color: mutedColor, whiteSpace: 'nowrap' }}>
+                          Emp <strong style={{ color: '#38bdf8' }}>{fmt(item.emp)}</strong> ({item.empPct}%) · Admin{' '}
+                          <strong style={{ color: '#f87171' }}>{fmt(item.admin)}</strong> ({item.adminPct}%)
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                        <div style={{ width: '100%', height: '5px', borderRadius: '999px', background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.min(100, item.empPct)}%`, height: '100%', background: '#38bdf8' }} />
+                        </div>
+                        <div style={{ width: '100%', height: '5px', borderRadius: '999px', background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.min(100, item.adminPct)}%`, height: '100%', background: '#f87171' }} />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Org &amp; Manager Hotspots</h3>
+                <div style={{ display: 'inline-flex', padding: '2px', borderRadius: '7px', background: 'rgba(255,255,255,0.05)', gap: '2px' }}>
+                  {[
+                    { id: 'department', label: 'Dept' },
+                    { id: 'manager', label: 'Manager' },
+                    { id: 'designation', label: 'Role' },
+                    { id: 'band', label: 'Band' },
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setHotspotTab(t.id)}
+                      style={{
+                        border: 'none',
+                        borderRadius: '5px',
+                        padding: '3px 8px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        background: hotspotTab === t.id ? '#059669' : 'transparent',
+                        color: hotspotTab === t.id ? '#ffffff' : mutedColor,
+                      }}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {hotspotRows.map((row) => {
+                  const active = drillFilter?.type === hotspotTab && drillFilter?.value === row.label;
+                  return (
+                    <div
+                      key={row.label}
+                      onClick={() => toggleDrill(hotspotTab, row.label, `${hotspotTab}: ${row.label}`)}
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'minmax(0, 1fr) 74px 84px 72px',
+                        alignItems: 'center',
+                        gap: '8px',
+                        padding: '7px 9px',
+                        borderRadius: '7px',
+                        cursor: 'pointer',
+                        background: active ? 'rgba(56, 189, 248, 0.14)' : 'rgba(255,255,255,0.02)',
+                        border: `1px solid ${active ? 'rgba(56, 189, 248, 0.4)' : 'rgba(255,255,255,0.04)'}`,
+                        fontSize: '12px',
+                      }}
+                    >
+                      <span style={{ fontWeight: 600, color: '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {row.label}
+                      </span>
+                      <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>
+                        {fmt(row.exits)} exits
+                      </span>
+                      <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: row.infant > 0 ? '#f87171' : mutedColor, fontSize: '11.5px', fontWeight: 600 }}>
+                        {fmt(row.infant)} ≤90d
+                      </span>
+                      <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: mutedColor, fontSize: '11px' }}>
+                        {formatTenureShort(row.avgTenureDays)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Row 3: TA Quality-of-Hire + Attrition by Salary Bracket */}
+          <div className="attr-mid-grid">
+            <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>TA Quality-of-Hire Attribution</h3>
+                  <span style={{ fontSize: '11.5px', color: mutedColor }}>
+                    Auto-linked via Master Offered ({fmt(taQualityRows.linkedCount)} matched exits)
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  {kpis.clawbackCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => toggleDrill('clawback', 'true', 'External Agency ≤90d Clawback')}
+                      style={{
+                        padding: '3px 9px',
+                        borderRadius: '999px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        background: 'rgba(234, 179, 8, 0.16)',
+                        border: '1px solid rgba(250, 204, 21, 0.45)',
+                        color: '#facc15',
+                      }}
+                    >
+                      Agency Clawback Alert ({fmt(kpis.clawbackCount)})
+                    </button>
+                  )}
+                  <div style={{ display: 'inline-flex', padding: '2px', borderRadius: '7px', background: 'rgba(255,255,255,0.05)', gap: '2px' }}>
+                    {[
+                      { id: 'channel', label: 'Channel' },
+                      { id: 'recruiter', label: 'Recruiter' },
+                    ].map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setTaViewTab(t.id)}
+                        style={{
+                          border: 'none',
+                          borderRadius: '5px',
+                          padding: '3px 8px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          background: taViewTab === t.id ? '#0284c7' : 'transparent',
+                          color: taViewTab === t.id ? '#ffffff' : mutedColor,
+                        }}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {taQualityRows.rows.length === 0 ? (
+                <p style={{ margin: '18px 0 8px', fontSize: '12.5px', color: mutedColor }}>
+                  No exits in this filter matched records in <code>Master Offered</code> (matched by Email, Phone, or Name).
+                </p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+                  {taQualityRows.rows.map((row) => {
+                    const active = drillFilter?.type === taViewTab && drillFilter?.value === row.label;
+                    return (
+                      <div
+                        key={row.label}
+                        onClick={() => toggleDrill(taViewTab, row.label, `${taViewTab}: ${row.label}`)}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '7px 10px',
+                          borderRadius: '7px',
+                          cursor: 'pointer',
+                          background: active ? 'rgba(56, 189, 248, 0.14)' : 'rgba(255,255,255,0.025)',
+                          border: `1px solid ${active ? 'rgba(56, 189, 248, 0.4)' : 'rgba(255,255,255,0.05)'}`,
+                          fontSize: '12px',
+                        }}
+                      >
+                        <span style={{ fontWeight: 600, color: '#e2e8f0' }}>{row.label}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontVariantNumeric: 'tabular-nums' }}>
+                          <span><strong>{fmt(row.exits)}</strong> exits</span>
+                          <span style={{ color: row.infant > 0 ? '#f87171' : mutedColor, fontWeight: 700 }}>
+                            {fmt(row.infant)} ≤90d
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Attrition by Salary Bracket (strictly from Attrition tab) */}
+            <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Attrition by Salary Bracket</h3>
+                  <span style={{ fontSize: '11.5px', color: mutedColor }}>
+                    Sourced directly from the <code>Salary Bracket</code> column in the Attrition tab
+                  </span>
+                </div>
+                {salaryDist.populated > 0 && (
+                  <span style={{ fontSize: '11px', color: '#38bdf8', fontWeight: 600 }}>
+                    {fmt(salaryDist.populated)} / {fmt(filteredExits.length)} tagged
+                  </span>
+                )}
+              </div>
+
+              {salaryDist.populated === 0 ? (
+                <div
+                  style={{
+                    padding: '24px 16px',
+                    borderRadius: '9px',
+                    background: 'rgba(255,255,255,0.02)',
+                    border: `1px dashed ${borderColor}`,
+                    textAlign: 'center',
+                  }}
+                >
+                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#cbd5e1', marginBottom: '5px' }}>
+                    Salary Bracket Data Not Populated Yet
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: mutedColor, lineHeight: 1.5 }}>
+                    Add values (<code>Up to 12 LPA</code>, <code>12-18 LPA</code>, <code>18-30 LPA</code>,{' '}
+                    <code>30-50 LPA</code>, <code>50-80 LPA</code>, <code>80+ LPA</code>) in the{' '}
+                    <code>Salary Bracket</code> column of the Attrition tab and publish to unlock this breakdown.
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
+                  {salaryDist.rows.map((item) => {
+                    const active = drillFilter?.type === 'salary' && drillFilter?.value === item.bracket;
+                    return (
+                      <div
+                        key={item.bracket}
+                        onClick={() => toggleDrill('salary', item.bracket, `Salary: ${item.bracket}`)}
+                        style={{
+                          cursor: 'pointer',
+                          padding: '4px 6px',
+                          borderRadius: '7px',
+                          background: active ? 'rgba(56, 189, 248, 0.12)' : 'transparent',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
+                          <span style={{ fontWeight: 600, color: '#e2e8f0' }}>{item.bracket}</span>
+                          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                            <strong style={{ color: '#a78bfa' }}>{fmt(item.count)}</strong>{' '}
+                            <span style={{ color: mutedColor, fontSize: '11px' }}>({item.pct}%)</span>
+                            {item.infant > 0 && (
+                              <span style={{ color: '#f87171', fontSize: '11px', marginLeft: '8px', fontWeight: 600 }}>
+                                · {fmt(item.infant)} ≤90d
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                        <div style={{ width: '100%', height: '6px', borderRadius: '999px', background: 'rgba(255,255,255,0.07)', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.min(100, item.pct)}%`, height: '100%', borderRadius: '999px', background: '#a78bfa' }} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom: Searchable Exit Register Table */}
+          <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, overflow: 'hidden' }}>
+            <div
+              style={{
+                padding: '13px 18px',
+                borderBottom: `1px solid ${borderColor}`,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '10px',
+                background: 'rgba(255,255,255,0.02)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Exit Register</h3>
+                <span style={{ fontSize: '12px', color: mutedColor }}>
+                  Showing {fmt(visibleTableRows.length)} of {fmt(tableRows.length)} exits
+                </span>
+                {drillFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setDrillFilter(null)}
+                    style={{
+                      padding: '3px 9px',
+                      borderRadius: '999px',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      background: 'rgba(56, 189, 248, 0.16)',
+                      border: '1px solid rgba(56, 189, 248, 0.45)',
+                      color: '#38bdf8',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {drillFilter.label} ✕
+                  </button>
+                )}
+              </div>
+
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search name, Emp ID, dept, manager, reason..."
+                style={{
+                  height: '34px',
+                  minWidth: '240px',
+                  padding: '0 12px',
+                  borderRadius: '8px',
+                  background: 'rgba(255,255,255,0.06)',
+                  border: `1px solid ${borderColor}`,
+                  color: textColor,
+                  fontSize: '12px',
+                }}
+              />
+            </div>
+
+            <div className="table-scroll" style={{ width: '100%', overflowX: 'auto' }}>
+              <table className="attr-table">
+                <thead>
+                  <tr>
+                    <th style={{ position: 'sticky', left: 0, zIndex: 2, background: '#162033' }}>Emp ID</th>
+                    <th>Employee Name</th>
+                    <th>Business Unit</th>
+                    <th>Department</th>
+                    <th>Designation</th>
+                    <th>Direct Manager</th>
+                    <th>DOJ</th>
+                    <th>Exit Date</th>
+                    <th>Tenure</th>
+                    <th>Salary Bracket</th>
+                    <th>Deactivation Reason</th>
+                    <th>Employee Reason</th>
+                    <th>Admin Reason</th>
+                    <th>Channel</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {visibleTableRows.map((r, idx) => (
+                    <tr key={`${r.empId}-${r.exitDate}-${idx}`}>
+                      <td style={{ position: 'sticky', left: 0, zIndex: 1, background: stickyBg, fontWeight: 600, color: '#94a3b8' }}>
+                        {r.empId}
+                      </td>
+                      <td style={{ fontWeight: 600, color: '#f8fafc' }}>{r.fullName}</td>
+                      <td>{r.businessUnit}</td>
+                      <td>{r.department}</td>
+                      <td>{r.designation}</td>
+                      <td>{r.directManager}</td>
+                      <td style={{ fontVariantNumeric: 'tabular-nums', color: mutedColor }}>{r.doj || '—'}</td>
+                      <td style={{ fontVariantNumeric: 'tabular-nums' }}>{r.exitDate || r.dor || '—'}</td>
+                      <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600, color: r.tenureDays !== null && r.tenureDays <= 90 ? '#f87171' : '#e2e8f0' }}>
+                        {formatTenureShort(r.tenureDays)}
+                      </td>
+                      <td>
+                        {r.salaryBracket ? (
+                          <span style={{ padding: '2px 7px', borderRadius: '6px', background: 'rgba(167, 139, 250, 0.14)', color: '#c4b5fd', fontSize: '11px', fontWeight: 600 }}>
+                            {r.salaryBracket}
+                          </span>
+                        ) : (
+                          <span style={{ color: mutedColor }}>—</span>
+                        )}
+                      </td>
+                      <td>{r.deactivationReason}</td>
+                      <td style={{ color: '#93c5fd' }}>{r.sepReasonEmp}</td>
+                      <td style={{ color: r.reasonMismatch ? '#fca5a5' : '#cbd5e1' }}>{r.sepReasonAdmin}</td>
+                      <td>
+                        {r.hiringChannel ? (
+                          <span style={{ color: r.agencyClawbackRisk ? '#facc15' : '#38bdf8', fontWeight: 600 }}>
+                            {r.hiringChannel}{r.agencyClawbackRisk ? ' ⚠' : ''}
+                          </span>
+                        ) : (
+                          <span style={{ color: mutedColor }}>—</span>
+                        )}
+                      </td>
+                      <td>
+                        <span
+                          style={{
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            background: r.isServingNotice ? 'rgba(234, 179, 8, 0.16)' : 'rgba(148, 163, 184, 0.14)',
+                            color: r.isServingNotice ? '#facc15' : '#cbd5e1',
+                          }}
+                        >
+                          {r.empStatus}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {tableRows.length > 25 && (
+              <div style={{ padding: '10px 18px', textAlign: 'center', borderTop: `1px solid ${borderColor}` }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAllRows((p) => !p)}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: '7px',
+                    background: 'rgba(255,255,255,0.06)',
+                    border: `1px solid ${borderColor}`,
+                    color: '#38bdf8',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {showAllRows ? 'Show Top 25' : `Show All ${fmt(tableRows.length)} Exits`}
+                </button>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function Dashboard({ unitKey = 'overall' }) {
   const initialKey = UNIT_META[unitKey] ? unitKey : 'overall';
   const [activeUnit, setActiveUnit] = useState(initialKey);
@@ -10246,6 +11781,7 @@ table.jobs {
                     { key: 'reports', label: 'Reports', badge: '5 Views' },
                     { key: 'compliance', label: 'Compliance', badge: 'SLA & Audit' },
                     { key: 'daily', label: 'Daily Report', badge: 'Snapshot' },
+                    { id: 'attrition', label: 'Attrition', badge: 'Exits & Retention' },
                   ].map((tab) => {
                     const isActive = mainSectionTab === tab.key;
                     return (
@@ -10337,15 +11873,22 @@ table.jobs {
                       onOpenCandidateModal={setModalData}
                     />
                   </>
-                ) : mainSectionTab === 'compliance' ? (
-                  <ComplianceSection
-                    compliance={data.compliance || []}
-                  />
-                ) : (
-                  <DailyReportSection
-                    dailyReport={data.dailyReport}
-                  />
-                )}
+) : mainSectionTab === 'compliance' ? (
+    <ComplianceSection
+      compliance={data.compliance || []}
+    />
+  ) : mainSectionTab === 'attrition' ? (
+    <AttritionAnalyticsSection
+      attritionData={data.attrition}
+      momSeries={data.momSeries || []}
+      unitKey={unitKey}
+      selectedBu={selectedBu}
+    />
+  ) : (
+    <DailyReportSection
+      dailyReport={data.dailyReport}
+    />
+  )}
 
                 {checks.length > 0 && (
                   <details className="checks">
