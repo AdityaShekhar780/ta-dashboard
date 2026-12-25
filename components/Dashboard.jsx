@@ -11882,7 +11882,7 @@ table.jobs {
       attritionData={data.attrition}
       momSeries={data.momSeries || []}
       unitKey={unitKey}
-      selectedBu={selectedBu}
+      selectedBu={bu}
     />
   ) : (
     <DailyReportSection
