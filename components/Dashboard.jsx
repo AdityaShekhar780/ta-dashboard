@@ -10928,6 +10928,84 @@ compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.
               color: #ffffff !important;
               box-shadow: 0 2px 8px rgba(5, 150, 105, 0.28);
             }
+              /* Option 1: Minimalist Underline View Switcher */
+            .opt1-tab-bar {
+              display: flex;
+              align-items: center;
+              gap: 8px;
+              width: 100%;
+              margin-top: 28px;
+              margin-bottom: 10px;
+              border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+              overflow-x: auto;
+              scrollbar-width: none;
+            }
+            .opt1-tab-bar::-webkit-scrollbar {
+              display: none;
+            }
+            .opt1-tab-btn {
+              position: relative;
+              display: inline-flex;
+              align-items: center;
+              gap: 9px;
+              padding: 12px 16px 13px;
+              border: none;
+              background: transparent;
+              color: #94a3b8;
+              font-size: 14px;
+              font-weight: 600;
+              white-space: nowrap;
+              cursor: pointer;
+              transition: color 0.16s ease, background 0.16s ease;
+              border-radius: 8px 8px 0 0;
+            }
+            .opt1-tab-btn:hover {
+              color: #e2e8f0;
+              background: rgba(255, 255, 255, 0.03);
+            }
+            .opt1-tab-btn.active {
+              color: #f8fafc;
+              font-weight: 700;
+            }
+            .opt1-tab-btn.active::after {
+              content: '';
+              position: absolute;
+              left: 0;
+              right: 0;
+              bottom: -1px;
+              height: 2px;
+              background: #10b981;
+              border-radius: 2px 2px 0 0;
+              box-shadow: 0 0 12px rgba(16, 185, 129, 0.75);
+            }
+            .opt1-tab-icon {
+              display: inline-flex;
+              align-items: center;
+              color: #64748b;
+              transition: color 0.16s ease;
+            }
+            .opt1-tab-btn:hover .opt1-tab-icon {
+              color: #cbd5e1;
+            }
+            .opt1-tab-btn.active .opt1-tab-icon {
+              color: #34d399;
+            }
+            .opt1-tab-badge {
+              font-size: 11px;
+              font-weight: 600;
+              padding: 2px 8px;
+              border-radius: 999px;
+              background: rgba(148, 163, 184, 0.1);
+              border: 1px solid rgba(148, 163, 184, 0.14);
+              color: #94a3b8;
+              transition: all 0.16s ease;
+            }
+            .opt1-tab-btn.active .opt1-tab-badge {
+              background: rgba(16, 185, 129, 0.14);
+              border-color: rgba(16, 185, 129, 0.35);
+              color: #34d399;
+              font-weight: 700;
+            }
 
             /* Option 6 Top-Accented Minimalist KPI Cards */
             .opt6-kpi-grid {
@@ -11600,29 +11678,59 @@ table.jobs {
                   </div>
                 </section>
 
-                {/* Reports vs Compliance Switcher */}
+{/* Minimalist Underline View Switcher (Option 1) */}
                 <div
                   role="tablist"
                   aria-label="Dashboard View Switcher"
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    gap: '12px',
-                    marginTop: '28px',
-                    marginBottom: '6px',
-                    padding: '6px',
-                    borderRadius: '12px',
-                    background: 'rgba(255, 255, 255, 0.04)',
-                    border: '1px solid rgba(255, 255, 255, 0.12)',
-                    width: 'fit-content',
-                  }}
+                  className="opt1-tab-bar"
                 >
                   {[
-                    { key: 'reports', label: 'Reports', badge: '5 Views' },
-                    { key: 'compliance', label: 'Compliance', badge: 'SLA & Audit' },
-                    { key: 'daily', label: 'Daily Report', badge: 'Snapshot' },
-                    { key: 'attrition', label: 'Attrition', badge: 'Exits & Retention' },
+                    {
+                      key: 'reports',
+                      label: 'Reports',
+                      badge: '5 Views',
+                      icon: (
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 3v18h18" />
+                          <path d="m7 15 4-4 3 3 5-6" />
+                        </svg>
+                      ),
+                    },
+                    {
+                      key: 'compliance',
+                      label: 'Compliance',
+                      badge: 'SLA & Audit',
+                      icon: (
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                          <path d="m9 12 2 2 4-4" />
+                        </svg>
+                      ),
+                    },
+                    {
+                      key: 'daily',
+                      label: 'Daily Report',
+                      badge: 'Snapshot',
+                      icon: (
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <rect x="3" y="4" width="18" height="18" rx="2" />
+                          <path d="M16 2v4M8 2v4M3 10h18" />
+                          <path d="M12 14v2.5l1.8 1.2" />
+                        </svg>
+                      ),
+                    },
+                    {
+                      key: 'attrition',
+                      label: 'Attrition',
+                      badge: 'Exits & Retention',
+                      icon: (
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                          <circle cx="9" cy="7" r="4" />
+                          <line x1="22" y1="11" x2="16" y2="11" />
+                        </svg>
+                      ),
+                    },
                   ].map((tab) => {
                     const isActive = mainSectionTab === tab.key;
                     return (
@@ -11632,37 +11740,11 @@ table.jobs {
                         role="tab"
                         aria-selected={isActive}
                         onClick={() => setMainSectionTab(tab.key)}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '10px',
-                          padding: '10px 20px',
-                          borderRadius: '9px',
-                          border: isActive ? '1.5px solid #eab308' : '1.5px solid transparent',
-                          background: isActive ? '#059669' : 'transparent',
-                          color: isActive ? '#ffffff' : '#cbd5e1',
-                          fontWeight: 700,
-                          fontSize: '14.5px',
-                          cursor: 'pointer',
-                          boxShadow: isActive ? '0 4px 12px rgba(5, 150, 105, 0.35)' : 'none',
-                          transition: 'all 0.15s ease',
-                        }}
+                        className={`opt1-tab-btn${isActive ? ' active' : ''}`}
                       >
-                        <span>{tab.label}</span>
-                        <span
-                          style={{
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            padding: '2px 8px',
-                            borderRadius: '999px',
-                            background: isActive
-                              ? 'rgba(0, 0, 0, 0.25)'
-                              : 'rgba(255, 255, 255, 0.08)',
-                            color: isActive ? '#fde047' : '#94a3b8',
-                          }}
-                        >
-                          {tab.badge}
-                        </span>
+                        <span className="opt1-tab-icon">{tab.icon}</span>
+                        <span className="opt1-tab-label">{tab.label}</span>
+                        <span className="opt1-tab-badge">{tab.badge}</span>
                       </button>
                     );
                   })}
