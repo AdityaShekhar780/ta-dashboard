@@ -339,6 +339,196 @@ function matchesMetric(candidate, metricType) {
   return true;
 }
 
+/* ---------- Fluid & Cinematic Motion System ---------- */
+
+function CountUpNum({
+  value,
+  decimals = 0,
+  prefix = '',
+  suffix = '',
+  duration = 880,
+  formatInt = true,
+  formatter = null,
+}) {
+  const [display, setDisplay] = useState(value);
+  const prevRef = useRef(0);
+
+  useEffect(() => {
+    if (value === null || value === undefined || !Number.isFinite(Number(value))) {
+      setDisplay(null);
+      return;
+    }
+    const target = Number(value);
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (reduced) {
+      prevRef.current = target;
+      setDisplay(target);
+      return;
+    }
+
+    const startVal = Number.isFinite(prevRef.current) ? prevRef.current : 0;
+    const startTime = performance.now();
+    let rafId = 0;
+
+    const tick = (now) => {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - progress, 4);
+      const current = startVal + (target - startVal) * eased;
+      setDisplay(current);
+      if (progress < 1) {
+        rafId = requestAnimationFrame(tick);
+      } else {
+        prevRef.current = target;
+        setDisplay(target);
+      }
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [value, duration]);
+
+  if (display === null || display === undefined || !Number.isFinite(Number(display))) {
+    return '—';
+  }
+
+  const num = Number(display);
+  if (typeof formatter === 'function') {
+    return `${prefix}${formatter(num)}${suffix}`;
+  }
+
+  const formatted =
+    decimals > 0
+      ? num.toFixed(decimals)
+      : formatInt
+      ? fmt(Math.round(num))
+      : String(Math.round(num));
+
+  return `${prefix}${formatted}${suffix}`;
+}
+
+function useFluidCinematicMotion(containerRef, deps = []) {
+  useEffect(() => {
+    const root = containerRef?.current;
+    if (!root || typeof window === 'undefined') return;
+
+    const reduced =
+      window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
+    const REVEAL_SELECTORS = [
+      '.panel',
+      '.opt6-kpi-grid > *',
+      '.attr-kpi-grid-6 > *',
+      '.attr-top-charts > *',
+      '.attr-bottom-grid > *',
+      '.funnel-visual-top > *',
+      '.bifurcation-card-grid > *',
+      '.channel-analysis-grid > *',
+      '.cost-kpi-grid > *',
+      '.daily-top-grid > *',
+      '.bu-table > tbody > tr',
+      '.attr-hc-table tbody tr',
+      '.rec-compact-table tbody tr',
+      '.sleek-funnel-table tbody tr',
+      '.comp-table tbody tr',
+      '.daily-table tbody tr',
+      '[data-motion="reveal"]',
+    ].join(', ');
+
+    const revealNode = (el) => {
+      el.classList.remove('fc-pending');
+      el.classList.add('fc-visible');
+      el.dataset.fcState = 'done';
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          revealNode(entry.target);
+          observer.unobserve(entry.target);
+        });
+      },
+      {
+        threshold: 0,
+        rootMargin: '0px 0px -18px 0px',
+      }
+    );
+
+    const registerElements = () => {
+      const nodes = root.querySelectorAll(REVEAL_SELECTORS);
+      nodes.forEach((el) => {
+        if (el.dataset.fcState) return;
+        // Skip motion inside screenshot-compact Daily Report view
+        if (el.closest('[data-screenshot-mode="true"]')) {
+          el.dataset.fcState = 'done';
+          return;
+        }
+        el.dataset.fcState = 'armed';
+
+        const parent = el.parentElement;
+        const isRow = el.tagName === 'TR';
+        let siblingIdx = 0;
+        if (parent) {
+          siblingIdx = Math.max(0, Array.from(parent.children).indexOf(el));
+        }
+
+        const delayMs = isRow
+          ? Math.min(siblingIdx, 14) * 34
+          : Math.min(siblingIdx, 6) * 72;
+
+        el.style.setProperty('--fc-delay', `${delayMs}ms`);
+        el.classList.add(isRow ? 'fc-row' : 'fc-block', 'fc-pending');
+
+        // Arm SVG bars inside this block
+        el.querySelectorAll('svg rect[rx="3"], svg rect[rx="5"]').forEach((bar, idx) => {
+          if (bar.dataset.fcBarArmed) return;
+          bar.dataset.fcBarArmed = '1';
+          bar.style.setProperty('--fc-bar-delay', `${120 + Math.min(idx, 18) * 30}ms`);
+          bar.classList.add('fc-svg-bar');
+        });
+
+        // Arm solid SVG trend lines (skip dashed paths so dashes stay intact)
+        el.querySelectorAll('svg polyline, svg path[fill="none"]:not([stroke-dasharray])').forEach((line, idx) => {
+          if (line.dataset.fcLineArmed) return;
+          if (typeof line.getTotalLength !== 'function') return;
+          try {
+            const len = Math.ceil(line.getTotalLength());
+            if (!len || len < 24) return;
+            line.dataset.fcLineArmed = '1';
+            line.style.setProperty('--fc-path-len', String(len));
+            line.style.setProperty('--fc-line-delay', `${180 + Math.min(idx, 6) * 90}ms`);
+            line.classList.add('fc-svg-line');
+          } catch {}
+        });
+
+        const rect = el.getBoundingClientRect();
+        if (rect.top < window.innerHeight * 0.98 && rect.bottom > 0) {
+          requestAnimationFrame(() => revealNode(el));
+        } else {
+          observer.observe(el);
+        }
+      });
+    };
+
+    registerElements();
+
+    const mutObserver = new MutationObserver(() => {
+      registerElements();
+    });
+    mutObserver.observe(root, { childList: true, subtree: true });
+
+    return () => {
+      observer.disconnect();
+      mutObserver.disconnect();
+    };
+  }, deps);
+}
+
 /* ---------- Access Gate ---------- */
 
 function AccessGate({ children }) {
@@ -395,7 +585,7 @@ function AccessGate({ children }) {
   if (!isAuthorized) {
     return (
       <div className="page" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
-        <div style={{ maxWidth: '430px', width: '100%', padding: '32px', borderRadius: '14px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.14)', textAlign: 'center' }}>
+        <div className="fc-modal-panel" style={{ maxWidth: '430px', width: '100%', padding: '32px', borderRadius: '14px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.14)', textAlign: 'center' }}>
           <p className="kicker" style={{ marginBottom: '6px' }}>Talent Acquisition</p>
           <h1 style={{ fontSize: '24px', marginBottom: '10px' }}>Authorized Access Only</h1>
           <p className="muted" style={{ fontSize: '14px', marginBottom: '24px' }}>Enter your approved email address to view the dashboard.</p>
@@ -639,6 +829,7 @@ function TotalPositionsModal({
 
   return (
     <div
+      className="fc-modal-backdrop"
       onClick={onClose}
       style={{
         position: 'fixed',
@@ -652,6 +843,7 @@ function TotalPositionsModal({
       }}
     >
       <div
+        className="fc-modal-panel"
         onClick={(e) => e.stopPropagation()}
         style={{
           background: '#0f172a',
@@ -664,7 +856,7 @@ function TotalPositionsModal({
           display: 'flex',
           flexDirection: 'column',
           boxShadow: '0 20px 45px rgba(0, 0, 0, 0.65)',
-          transition: 'max-width 0.18s ease',
+          transition: 'max-width 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
         <div
@@ -857,7 +1049,7 @@ function TotalPositionsModal({
                     <span style={{ fontSize: '12px', fontWeight: 600, opacity: 0.85 }}>{c.share}% of total</span>
                   </div>
                   <div style={{ width: '100%', height: '6px', background: 'rgba(148, 163, 184, 0.2)', borderRadius: '3px', overflow: 'hidden', marginTop: '4px' }}>
-                    <div style={{ width: `${Math.min(100, c.share)}%`, height: '100%', background: c.color, borderRadius: '3px' }} />
+                    <div style={{ width: `${Math.min(100, c.share)}%`, height: '100%', background: c.color, borderRadius: '3px', transition: 'width 680ms cubic-bezier(0.22, 1, 0.36, 1)' }} />
                   </div>
                 </div>
               );
@@ -1054,7 +1246,6 @@ function TotalPositionsModal({
     </div>
   );
 }
-
 /* ---------- Pending Positions Breakdown Modal (Clickable Cards & Table Cells -> Job List & Full Details) ---------- */
 
 function PendingPositionsModal({ open, onClose, scopeBUs = [], allJobs = [], kpi = {}, selectedBu, unitTitle }) {
@@ -1161,6 +1352,7 @@ function PendingPositionsModal({ open, onClose, scopeBUs = [], allJobs = [], kpi
 
   return (
     <div
+      className="fc-modal-backdrop"
       onClick={onClose}
       style={{
         position: 'fixed',
@@ -1174,6 +1366,7 @@ function PendingPositionsModal({ open, onClose, scopeBUs = [], allJobs = [], kpi
       }}
     >
       <div
+        className="fc-modal-panel"
         onClick={(e) => e.stopPropagation()}
         style={{
           background: '#0f172a',
@@ -1186,7 +1379,7 @@ function PendingPositionsModal({ open, onClose, scopeBUs = [], allJobs = [], kpi
           display: 'flex',
           flexDirection: 'column',
           boxShadow: '0 20px 45px rgba(0, 0, 0, 0.65)',
-          transition: 'max-width 0.18s ease',
+          transition: 'max-width 0.24s cubic-bezier(0.22, 1, 0.36, 1)',
         }}
       >
         <div
@@ -1318,7 +1511,7 @@ function PendingPositionsModal({ open, onClose, scopeBUs = [], allJobs = [], kpi
                     <span style={{ fontSize: '12px', fontWeight: 600, opacity: 0.85 }}>{c.share}% of pending</span>
                   </div>
                   <div style={{ width: '100%', height: '6px', background: 'rgba(148, 163, 184, 0.2)', borderRadius: '3px', overflow: 'hidden', marginTop: '4px' }}>
-                    <div style={{ width: `${Math.min(100, c.share)}%`, height: '100%', background: c.color, borderRadius: '3px' }} />
+                    <div style={{ width: `${Math.min(100, c.share)}%`, height: '100%', background: c.color, borderRadius: '3px', transition: 'width 680ms cubic-bezier(0.22, 1, 0.36, 1)' }} />
                   </div>
                 </div>
               );
@@ -1492,6 +1685,7 @@ function PendingPositionsModal({ open, onClose, scopeBUs = [], allJobs = [], kpi
     </div>
   );
 }
+
 /* ---------- Jobs With < 5 CVs Modal ---------- */
 
 function CvLess5Modal({ open, onClose, jobs = [], selectedBu, unitTitle }) {
@@ -1499,6 +1693,7 @@ function CvLess5Modal({ open, onClose, jobs = [], selectedBu, unitTitle }) {
 
   return (
     <div
+      className="fc-modal-backdrop"
       onClick={onClose}
       style={{
         position: 'fixed',
@@ -1512,6 +1707,7 @@ function CvLess5Modal({ open, onClose, jobs = [], selectedBu, unitTitle }) {
       }}
     >
       <div
+        className="fc-modal-panel"
         onClick={(e) => e.stopPropagation()}
         style={{
           background: '#0f172a',
@@ -1628,8 +1824,16 @@ function CandidateModal({ modalData, onClose }) {
   };
 
   return (
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.75)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--modal-bg, #0f172a)', color: 'var(--text-color, #f8fafc)', border: '1px solid rgba(255, 255, 255, 0.18)', borderRadius: '12px', width: '100%', maxWidth: '1360px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', boxShadow: '0 16px 40px rgba(0, 0, 0, 0.65)' }}>
+    <div
+      className="fc-modal-backdrop"
+      onClick={onClose}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0, 0, 0, 0.75)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}
+    >
+      <div
+        className="fc-modal-panel"
+        onClick={(e) => e.stopPropagation()}
+        style={{ background: 'var(--modal-bg, #0f172a)', color: 'var(--text-color, #f8fafc)', border: '1px solid rgba(255, 255, 255, 0.18)', borderRadius: '12px', width: '100%', maxWidth: '1360px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', boxShadow: '0 16px 40px rgba(0, 0, 0, 0.65)' }}
+      >
         <div style={{ padding: '18px 22px', borderBottom: '1px solid rgba(255, 255, 255, 0.1)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
           <div>
             <div style={{ fontSize: '12px', fontWeight: 600, color: '#eab308', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
@@ -1741,6 +1945,8 @@ function CandidateModal({ modalData, onClose }) {
 
 function MomLineChart({ series, selectedBu, onSelectPoint }) {
   const [hoverIdx, setHoverIdx] = useState(null);
+  const chartWrapRef = useRef(null);
+  const [measuredWidth, setMeasuredWidth] = useState(1120);
 
   const chartData = useMemo(() => {
     if (!Array.isArray(series) || series.length === 0) return [];
@@ -1778,18 +1984,6 @@ function MomLineChart({ series, selectedBu, onSelectPoint }) {
     return { offered, joined, ratio };
   }, [chartData]);
 
-  if (!chartData.length) {
-    return (
-      <section className="panel" style={{ marginTop: '24px', padding: '20px', borderRadius: '12px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(128,128,128,0.2)' }}>
-        <h2 style={{ marginTop: 0 }}>Month-on-Month Offered vs. Joined</h2>
-        <p className="muted">No historical/live MoM data found yet.</p>
-      </section>
-    );
-  }
-
-const chartWrapRef = useRef(null);
-  const [measuredWidth, setMeasuredWidth] = useState(1120);
-
   useEffect(() => {
     const el = chartWrapRef.current;
     if (!el) return;
@@ -1809,7 +2003,16 @@ const chartWrapRef = useRef(null);
 
     window.addEventListener('resize', syncWidth);
     return () => window.removeEventListener('resize', syncWidth);
-  }, []);
+  }, [chartData.length]);
+
+  if (!chartData.length) {
+    return (
+      <section className="panel" style={{ marginTop: '24px', padding: '20px', borderRadius: '12px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(128,128,128,0.2)' }}>
+        <h2 style={{ marginTop: 0 }}>Month-on-Month Offered vs. Joined</h2>
+        <p className="muted">No historical/live MoM data found yet.</p>
+      </section>
+    );
+  }
 
   // Stretch to container width, and widen only if months get very dense (>18 months)
   const width = Math.max(measuredWidth - 8, chartData.length > 18 ? chartData.length * 64 : 0);
@@ -1851,7 +2054,7 @@ const chartWrapRef = useRef(null);
     >
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', marginBottom: '18px' }}>
         <div>
-          <p className="kicker" style={{ marginBottom: '4px' }}>Offered & Joining Trend</p>
+          <p className="kicker" style={{ marginBottom: '4px' }}>Offered &amp; Joining Trend</p>
           <h2 style={{ margin: 0 }}>Month-on-Month Offered vs. Joined</h2>
           <p className="muted" style={{ margin: '4px 0 0', fontSize: '13px' }}>
             {selectedBu === 'all' ? 'All Business Units' : selectedBu} · Click any dot to view candidates for that month
@@ -1861,15 +2064,15 @@ const chartWrapRef = useRef(null);
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '12px' }}>
           <div style={{ padding: '8px 14px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.35)' }}>
             <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#38bdf8', display: 'block', fontWeight: 600 }}>Total Offered</span>
-            <strong style={{ fontSize: '18px', color: '#38bdf8' }}>{fmt(totals.offered)}</strong>
+            <strong style={{ fontSize: '18px', color: '#38bdf8' }}><CountUpNum value={totals.offered} /></strong>
           </div>
           <div style={{ padding: '8px 14px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)' }}>
             <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#10b981', display: 'block', fontWeight: 600 }}>Total Joined</span>
-            <strong style={{ fontSize: '18px', color: '#10b981' }}>{fmt(totals.joined)}</strong>
+            <strong style={{ fontSize: '18px', color: '#10b981' }}><CountUpNum value={totals.joined} /></strong>
           </div>
           <div style={{ padding: '8px 14px', borderRadius: '8px', background: 'rgba(234, 179, 8, 0.12)', border: '1px solid rgba(234, 179, 8, 0.35)' }}>
             <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#eab308', display: 'block', fontWeight: 600 }}>Joining Ratio</span>
-            <strong style={{ fontSize: '18px', color: '#eab308' }}>{totals.ratio}%</strong>
+            <strong style={{ fontSize: '18px', color: '#eab308' }}><CountUpNum value={totals.ratio} decimals={1} suffix="%" /></strong>
           </div>
         </div>
       </div>
@@ -2061,7 +2264,9 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
         </div>
         <div className="opt6-ticker-bottom">
           <span className="opt6-ticker-main">
-            <strong className="opt6-ticker-val">{rateText}</strong>
+            <strong className="opt6-ticker-val">
+              {hasCurr ? <CountUpNum value={m.currRate} decimals={1} suffix="%" /> : '—'}
+            </strong>
             <span className="opt6-ticker-unit">{currMonthText}</span>
           </span>
           <span className="opt6-ticker-prev">{compareText}</span>
@@ -2128,7 +2333,6 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
     </div>
   );
 }
-
 /* ---------- Sleek Modern Stage-Wise Recruitment Funnel & Joining Bifurcation Section ---------- */
 
 const STAGE_ACCENTS = {
@@ -2221,6 +2425,7 @@ function BifurcationDonut({ segments = [], total = 0 }) {
                   strokeDasharray={`${dashLen.toFixed(2)} ${circ.toFixed(2)}`}
                   strokeDashoffset={dashOffset.toFixed(2)}
                   strokeLinecap="butt"
+                  style={{ transition: 'stroke-dasharray 760ms cubic-bezier(0.22, 1, 0.36, 1), stroke-dashoffset 760ms cubic-bezier(0.22, 1, 0.36, 1)' }}
                 />
               );
             })}
@@ -2237,7 +2442,7 @@ function BifurcationDonut({ segments = [], total = 0 }) {
         }}
       >
         <strong style={{ fontSize: '21px', lineHeight: 1.05, fontVariantNumeric: 'tabular-nums', color: '#f8fafc' }}>
-          {fmt(total)}
+          <CountUpNum value={total} />
         </strong>
         <span style={{ fontSize: '10.5px', color: '#94a3b8', fontWeight: 600, marginTop: '2px' }}>Joined</span>
       </div>
@@ -2521,7 +2726,7 @@ function RecruitmentFunnelAndBifurcationSection({
     ];
   }, [visualTotals]);
 
-// Conversion summary KPIs for right panel
+  // Conversion summary KPIs for right panel
   const conversionCards = useMemo(() => {
     const t = visualTotals;
 
@@ -2651,6 +2856,7 @@ function RecruitmentFunnelAndBifurcationSection({
 
   const renderMonthlyFunnelTable = () => (
     <div
+      data-motion="reveal"
       style={{
         borderRadius: '12px',
         background: subCardBg,
@@ -2955,6 +3161,7 @@ function RecruitmentFunnelAndBifurcationSection({
 
   const renderMonthlyBifurcationTable = () => (
     <div
+      data-motion="reveal"
       style={{
         borderRadius: '12px',
         background: subCardBg,
@@ -3606,6 +3813,7 @@ function RecruitmentFunnelAndBifurcationSection({
                           background: stage.inlineStats || stage.inlineBadge ? stage.gradient : 'rgba(255,255,255,0.04)',
                           overflow: 'hidden',
                           position: 'relative',
+                          transition: 'width 840ms cubic-bezier(0.22, 1, 0.36, 1)',
                         }}
                       >
                         {!(stage.inlineStats || stage.inlineBadge) && (
@@ -3615,7 +3823,7 @@ function RecruitmentFunnelAndBifurcationSection({
                               height: '100%',
                               borderRadius: '6px',
                               background: stage.gradient,
-                              transition: 'width 0.3s ease',
+                              transition: 'width 840ms cubic-bezier(0.22, 1, 0.36, 1)',
                             }}
                           />
                         )}
@@ -3688,7 +3896,7 @@ function RecruitmentFunnelAndBifurcationSection({
                       >
                         {fmt(stage.value)}
                       </strong>
-                     {stage.convPct ? (
+                      {stage.convPct ? (
                         <span
                           title={stage.convTitle}
                           style={{
@@ -3953,6 +4161,7 @@ function RecruitmentFunnelAndBifurcationSection({
                             width: `${(item.value / bifVisualData.empTotal) * 100}%`,
                             height: '100%',
                             background: item.color,
+                            transition: 'width 840ms cubic-bezier(0.22, 1, 0.36, 1)',
                           }}
                         />
                       ))}
@@ -4027,6 +4236,7 @@ function RecruitmentFunnelAndBifurcationSection({
     </section>
   );
 }
+
 /* ---------- Cost Analysis: MoM Team ROI & Cost Per Hire (CPH) Section ---------- */
 
 const CHANNEL_CTC_LIST = [
@@ -4589,6 +4799,7 @@ function CostAndRoiAnalyticsSection({
 
       {showToolsModal && (
         <div
+          data-motion="reveal"
           style={{
             marginBottom: '20px',
             padding: '16px 18px',
@@ -4636,6 +4847,7 @@ function CostAndRoiAnalyticsSection({
 
       {/* Top 4 Executive KPI Cards */}
       <div
+        className="cost-kpi-grid"
         style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))',
@@ -4665,7 +4877,7 @@ function CostAndRoiAnalyticsSection({
                 color: summary.avgTeamRoi >= roiTarget ? '#10b981' : '#eab308',
               }}
             >
-              {summary.avgTeamRoi.toFixed(1)}x
+              <CountUpNum value={summary.avgTeamRoi} decimals={1} suffix="x" />
             </span>
             <span
               style={{
@@ -4709,7 +4921,7 @@ function CostAndRoiAnalyticsSection({
                 color: '#38bdf8',
               }}
             >
-              {formatInrShort(summary.ytdCph)}
+              <CountUpNum value={summary.ytdCph} formatter={formatInrShort} />
             </span>
             <span style={{ fontSize: '12px', color: mutedColor, fontWeight: 600 }}>
               across {fmt(summary.totalJoined)} hires
@@ -4775,7 +4987,7 @@ function CostAndRoiAnalyticsSection({
                 color: '#34d399',
               }}
             >
-              {formatInrShort(summary.sumAgencySaved)}
+              <CountUpNum value={summary.sumAgencySaved} formatter={formatInrShort} />
             </span>
           </div>
           <div style={{ fontSize: '12px', color: mutedColor, marginTop: '6px' }}>
@@ -4786,6 +4998,7 @@ function CostAndRoiAnalyticsSection({
 
       {/* Visual 1: MoM Team ROI vs Cost Per Hire Interactive Dual-Trend Visual */}
       <div
+        data-motion="reveal"
         style={{
           borderRadius: '12px',
           background: subCardBg,
@@ -4984,6 +5197,7 @@ function CostAndRoiAnalyticsSection({
 
       {/* Visual 2: Sleek Borderless Monthly Cost & ROI Breakdown Table */}
       <div
+        data-motion="reveal"
         style={{
           borderRadius: '12px',
           background: subCardBg,
@@ -5110,7 +5324,6 @@ function CostAndRoiAnalyticsSection({
     </section>
   );
 }
-
 /* ---------- Channel Analysis Section ---------- */
 
 function ChannelAnalysisSection({ 
@@ -5286,7 +5499,7 @@ function ChannelAnalysisSection({
     ...trendRows.flatMap((d) => [d.overall, d.internalGroup, d.businessReference, d.external, d.refPlusExt])
   );
 
-// Keep 30-step intervals in monthly view; scale cleanly to ~6-8 ticks in Cumulative view
+  // Keep 30-step intervals in monthly view; scale cleanly to ~6-8 ticks in Cumulative view
   const stepVal =
     channelViewMode === 'cumulative'
       ? maxVal <= 1000
@@ -5396,15 +5609,15 @@ function ChannelAnalysisSection({
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '10px' }}>
           <div style={{ padding: '8px 14px', borderRadius: '8px', background: 'rgba(56, 189, 248, 0.12)', border: '1px solid rgba(56, 189, 248, 0.35)' }}>
             <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#38bdf8', display: 'block', fontWeight: 600 }}>Total Joinings</span>
-            <strong style={{ fontSize: '18px', color: '#38bdf8' }}>{fmt(totalJoinings)}</strong>
+            <strong style={{ fontSize: '18px', color: '#38bdf8' }}><CountUpNum value={totalJoinings} /></strong>
           </div>
           <div style={{ padding: '8px 14px', borderRadius: '8px', background: 'rgba(16, 185, 129, 0.12)', border: '1px solid rgba(16, 185, 129, 0.35)' }}>
             <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#10b981', display: 'block', fontWeight: 600 }}>Internal Joinings</span>
-            <strong style={{ fontSize: '18px', color: '#10b981' }}>{fmt(internalJoinings)}</strong>
+            <strong style={{ fontSize: '18px', color: '#10b981' }}><CountUpNum value={internalJoinings} /></strong>
           </div>
           <div style={{ padding: '8px 14px', borderRadius: '8px', background: 'rgba(234, 179, 8, 0.12)', border: '1px solid rgba(234, 179, 8, 0.35)' }}>
             <span style={{ fontSize: '11px', textTransform: 'uppercase', color: '#eab308', display: 'block', fontWeight: 600 }}>Internal Contr.</span>
-            <strong style={{ fontSize: '18px', color: '#eab308' }}>{internalContributionPct}%</strong>
+            <strong style={{ fontSize: '18px', color: '#eab308' }}><CountUpNum value={internalContributionPct} decimals={1} suffix="%" /></strong>
           </div>
         </div>
       </div>
@@ -5440,7 +5653,7 @@ function ChannelAnalysisSection({
                       </span>
                     </div>
                     <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '3px', overflow: 'hidden' }}>
-                      <div style={{ width: `${item.pct}%`, height: '100%', background: barColor, borderRadius: '3px' }} />
+                      <div style={{ width: `${item.pct}%`, height: '100%', background: barColor, borderRadius: '3px', transition: 'width 840ms cubic-bezier(0.22, 1, 0.36, 1)' }} />
                     </div>
                   </div>
                 );
@@ -5479,7 +5692,7 @@ function ChannelAnalysisSection({
                       </span>
                     </div>
                     <div style={{ width: '100%', height: '6px', background: 'rgba(255,255,255,0.08)', borderRadius: '3px', overflow: 'hidden' }}>
-                      <div style={{ width: `${item.pct}%`, height: '100%', background: barColor, borderRadius: '3px' }} />
+                      <div style={{ width: `${item.pct}%`, height: '100%', background: barColor, borderRadius: '3px', transition: 'width 840ms cubic-bezier(0.22, 1, 0.36, 1)' }} />
                     </div>
                   </div>
                 );
@@ -5547,7 +5760,7 @@ function ChannelAnalysisSection({
                       </span>
                     </div>
                     <div style={{ width: '100%', height: '5px', background: 'rgba(255,255,255,0.08)', borderRadius: '3px', overflow: 'hidden' }}>
-                      <div style={{ width: `${Math.min(100, item.rate * 2)}%`, height: '100%', background: barColor, borderRadius: '3px' }} />
+                      <div style={{ width: `${Math.min(100, item.rate * 2)}%`, height: '100%', background: barColor, borderRadius: '3px', transition: 'width 840ms cubic-bezier(0.22, 1, 0.36, 1)' }} />
                     </div>
                   </div>
                 );
@@ -5804,6 +6017,7 @@ function ChannelAnalysisSection({
     </section>
   );
 }
+
 /* ---------- Compact Clickable Number Pill for Recruiter Table ---------- */
 
 function RecClickPill({ value, color, onClick, title }) {
@@ -6096,7 +6310,7 @@ function RecruiterPerformanceSection({
         }}
       >
         <div style={{ minWidth: '240px', flex: '1 1 auto' }}>
-          <p className="kicker" style={{ marginBottom: '2px', fontSize: '11px' }}>Recruiter Efficiency & ROI</p>
+          <p className="kicker" style={{ marginBottom: '2px', fontSize: '11px' }}>Recruiter Efficiency &amp; ROI</p>
           <h2 style={{ margin: 0, fontSize: '21px', lineHeight: 1.2 }}>Recruiter Performance</h2>
           <p className="muted" style={{ margin: '4px 0 0', fontSize: '12.5px' }}>
             {selectedBu === 'all' ? 'All Business Units' : selectedBu} · {selectedChannelLabel} · Monthly Target: <b>{roiTarget}x ROI</b> · Quarterly Target: <b>{roiTarget}x Avg ROI</b>
@@ -6244,7 +6458,7 @@ function RecruiterPerformanceSection({
         <strong style={{ color: textColor }}>ROI Channel Weights:</strong>
         <span><b style={{ color: '#10b981' }}>100%</b> Internal (Internal, Careers Page, Campus)</span>
         <span><b style={{ color: '#eab308' }}>20%</b> Employee Referral · Business Reference</span>
-        <span><b style={{ color: '#f87171' }}>0%</b> External & Interns</span>
+        <span><b style={{ color: '#f87171' }}>0%</b> External &amp; Interns</span>
         <span style={{ marginLeft: 'auto' }}>
           Monthly Target: <b style={{ color: textColor }}>{roiTarget}x</b> · Quarterly Avg Target: <b style={{ color: textColor }}>{roiTarget}x Avg</b> · <span style={{ color: '#38bdf8' }}>Click any Offer/Join count for details</span>
         </span>
@@ -6455,6 +6669,7 @@ function RecruiterPerformanceSection({
                                       width: `${Math.min(100, attainmentPct)}%`,
                                       height: '100%',
                                       background: attainmentPct >= 100 ? '#10b981' : '#38bdf8',
+                                      transition: 'width 760ms cubic-bezier(0.22, 1, 0.36, 1)',
                                     }}
                                   />
                                 </div>
@@ -7205,6 +7420,7 @@ function ComplianceSection({ compliance = [] }) {
 
       {/* Main Compliance Table */}
       <div
+        data-motion="reveal"
         style={{
           borderRadius: '12px',
           background: subBg,
@@ -7213,7 +7429,7 @@ function ComplianceSection({ compliance = [] }) {
         }}
       >
         <div className="table-scroll" style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', minWidth: '780px', borderCollapse: 'collapse', fontSize: '13px' }}>
+          <table className="comp-table" style={{ width: '100%', minWidth: '780px', borderCollapse: 'collapse', fontSize: '13px' }}>
             <thead>
               <tr style={{ background: headerBg }}>
                 <th style={{ textAlign: 'left', padding: '11px 16px', fontSize: '11px', textTransform: 'uppercase', color: mutedColor, borderBottom: `1px solid ${borderColor}` }}>
@@ -7723,6 +7939,7 @@ function DailyReportSection({ dailyReport }) {
   return (
     <section
       className="panel"
+      data-screenshot-mode={screenshotMode ? 'true' : undefined}
       style={{
         marginTop: screenshotMode ? '10px' : '16px',
         padding: screenshotMode ? '12px 14px' : '16px 18px',
@@ -7909,6 +8126,7 @@ function DailyReportSection({ dailyReport }) {
 
       {subView === 'offers' ? (
         <div
+          data-motion="reveal"
           style={{
             borderRadius: '10px',
             background: subCardBg,
@@ -8023,7 +8241,7 @@ function DailyReportSection({ dailyReport }) {
 
           {/* 10-Column Offer Approved Today Table (Matches Sheet Col A–J) */}
           <div className="table-scroll" style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', minWidth: screenshotMode ? '840px' : '980px', borderCollapse: 'collapse', fontSize: tableFont }}>
+            <table className="daily-table" style={{ width: '100%', minWidth: screenshotMode ? '840px' : '980px', borderCollapse: 'collapse', fontSize: tableFont }}>
               <thead>
                 <tr style={{ background: headerBg }}>
                   <th style={{ textAlign: 'left', padding: thPad, fontSize: '10.5px', textTransform: 'uppercase', color: mutedColor, borderBottom: `1px solid ${borderColor}`, whiteSpace: 'nowrap' }}>Business Unit</th>
@@ -8088,6 +8306,7 @@ function DailyReportSection({ dailyReport }) {
         <>
           {/* Top 2-Column Grid: Table 1 (Target vs Actual) + Table 2 (Stage Pipeline) */}
           <div
+            className="daily-top-grid"
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
@@ -8108,7 +8327,7 @@ function DailyReportSection({ dailyReport }) {
                 1. Daily Target vs. Actual Summary
               </div>
               <div className="table-scroll" style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: tableFont }}>
+                <table className="daily-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: tableFont }}>
                   <thead>
                     <tr style={{ background: headerBg }}>
                       <th style={{ textAlign: 'left', padding: thPad, fontSize: '10.5px', textTransform: 'uppercase', color: mutedColor, borderBottom: `1px solid ${borderColor}` }}>
@@ -8174,7 +8393,7 @@ function DailyReportSection({ dailyReport }) {
                 2. Stage Pipeline &amp; Movement vs. Yesterday
               </div>
               <div className="table-scroll" style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: tableFont }}>
+                <table className="daily-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: tableFont }}>
                   <thead>
                     <tr style={{ background: headerBg }}>
                       <th style={{ textAlign: 'left', padding: thPad, fontSize: '10.5px', textTransform: 'uppercase', color: mutedColor, borderBottom: `1px solid ${borderColor}` }}>
@@ -8229,6 +8448,7 @@ function DailyReportSection({ dailyReport }) {
 
           {/* Table 3: Recruiter Activity & MTD Closures */}
           <div
+            data-motion="reveal"
             style={{
               borderRadius: '10px',
               background: subCardBg,
@@ -8273,7 +8493,7 @@ function DailyReportSection({ dailyReport }) {
             >
               {recruiterHalves.map((halfRows, halfIdx) => (
                 <div key={halfIdx} className="table-scroll" style={{ overflowX: 'auto', background: subCardBg }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: tableFont }}>
+                  <table className="daily-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: tableFont }}>
                     <thead>
                       <tr style={{ background: headerBg }}>
                         <th style={{ textAlign: 'left', padding: thPad, fontSize: '10.5px', textTransform: 'uppercase', color: mutedColor, borderBottom: `1px solid ${borderColor}` }}>
@@ -8353,6 +8573,7 @@ function DailyReportSection({ dailyReport }) {
       {/* Closures (MTD) Candidate Details Modal */}
       {mtdModal && (
         <div
+          className="fc-modal-backdrop"
           onClick={() => setMtdModal(null)}
           style={{
             position: 'fixed',
@@ -8367,6 +8588,7 @@ function DailyReportSection({ dailyReport }) {
           }}
         >
           <div
+            className="fc-modal-panel"
             onClick={(e) => e.stopPropagation()}
             style={{
               width: '100%',
@@ -8558,7 +8780,7 @@ function BuJobsRow({ buLabel, allJobs, onOpenJobModal, selectedHm = 'all' }) {
   if (!buJobs.length) return null;
 
   return (
-    <tr>
+    <tr className="fc-expand-row">
       <td colSpan={17} style={{ padding: '14px 18px', background: 'rgba(0, 0, 0, 0.2)', borderBottom: '2px solid rgba(128,128,128,0.15)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '10px' }}>
           <div style={{ fontSize: '13px', fontWeight: 600, color: '#eab308', letterSpacing: '0.02em' }}>
@@ -8671,6 +8893,7 @@ function StatusBadge({ status }) {
 }
 
 /* ---------- Merge helpers across MU + TETR ---------- */
+
 function mergeMomSeries(muSeries = [], tetrSeries = []) {
   const map = {};
   for (const item of [...muSeries, ...tetrSeries]) {
@@ -8829,6 +9052,7 @@ function mergeFunnelAnalytics(muFa = {}, tetrFa = {}) {
     byBuAndRecruiter,
   };
 }
+
 /* ---------- Option 2: Dual-Brand Lockup (Masters' Union | TETR) ---------- */
 
 function DualBrandLockup({ activeUnit = 'overall' }) {
@@ -8951,8 +9175,6 @@ function DualBrandLockup({ activeUnit = 'overall' }) {
     </div>
   );
 }
-/* ---------- main ---------- */
-
 /* ---------- Attrition & Retention Analytics Section ---------- */
 
 const SALARY_BRACKETS = [
@@ -9765,7 +9987,7 @@ function AttritionAnalyticsSection({
                 Total Employees
               </div>
               <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', fontVariantNumeric: 'tabular-nums' }}>
-                {fmt(kpis.totalEmployees)}
+                <CountUpNum value={kpis.totalEmployees} />
               </div>
               <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
                 Full roster in selected filters
@@ -9782,7 +10004,7 @@ function AttritionAnalyticsSection({
                 </span>
               </div>
               <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#34d399', fontVariantNumeric: 'tabular-nums' }}>
-                {fmt(kpis.activeCount)}
+                <CountUpNum value={kpis.activeCount} />
               </div>
               <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
                 {kpis.servingNoticeCount > 0 ? `${fmt(kpis.servingNoticeCount)} serving notice` : 'Currently active workforce'}
@@ -9799,7 +10021,7 @@ function AttritionAnalyticsSection({
                 </span>
               </div>
               <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#f87171', fontVariantNumeric: 'tabular-nums' }}>
-                {fmt(kpis.exitCount)}
+                <CountUpNum value={kpis.exitCount} />
               </div>
               <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
                 {fmt(kpis.volCount)} Vol · {fmt(kpis.involCount)} Invol
@@ -9816,7 +10038,7 @@ function AttritionAnalyticsSection({
                 </span>
               </div>
               <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#fde047', fontVariantNumeric: 'tabular-nums' }}>
-                {kpis.attritionRatePct.toFixed(1)}%
+                <CountUpNum value={kpis.attritionRatePct} decimals={1} suffix="%" />
               </div>
               <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
                 Vol {kpis.volPct.toFixed(1)}% · Invol {kpis.involPct.toFixed(1)}%
@@ -9828,7 +10050,7 @@ function AttritionAnalyticsSection({
                 Mean Age (Active)
               </div>
               <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#38bdf8', fontVariantNumeric: 'tabular-nums' }}>
-                {kpis.meanAgeActive !== null ? `${kpis.meanAgeActive.toFixed(1)} yrs` : '—'}
+                {kpis.meanAgeActive !== null ? <CountUpNum value={kpis.meanAgeActive} decimals={1} suffix=" yrs" /> : '—'}
               </div>
               <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
                 Exited Mean: <strong>{kpis.meanAgeExited !== null ? `${kpis.meanAgeExited.toFixed(1)} yrs` : '—'}</strong>
@@ -9840,7 +10062,7 @@ function AttritionAnalyticsSection({
                 Mean Tenure (Active)
               </div>
               <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#c4b5fd', fontVariantNumeric: 'tabular-nums' }}>
-                {kpis.meanTenureActiveMos !== null ? `${kpis.meanTenureActiveMos.toFixed(1)} mos` : '—'}
+                {kpis.meanTenureActiveMos !== null ? <CountUpNum value={kpis.meanTenureActiveMos} decimals={1} suffix=" mos" /> : '—'}
               </div>
               <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
                 Exited Mean: <strong>{kpis.meanTenureExitedMos !== null ? `${kpis.meanTenureExitedMos.toFixed(1)} mos` : '—'}</strong>
@@ -10009,8 +10231,8 @@ function AttritionAnalyticsSection({
             </div>
           </div>
 
-         {/* Row 2: Visual 3 — Monthly Headcount & Attrition Rate Matrix */}
-          <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, overflow: 'hidden' }}>
+          {/* Row 2: Visual 3 — Monthly Headcount & Attrition Rate Matrix */}
+          <div data-motion="reveal" style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, overflow: 'hidden' }}>
             <div
               style={{
                 padding: '13px 18px',
@@ -10045,7 +10267,7 @@ function AttritionAnalyticsSection({
                     <th style={{ paddingRight: '18px' }}>Attrition %</th>
                   </tr>
                 </thead>
-<tbody>
+                <tbody>
                   {(() => {
                     const attrVals = monthlyMatrix.rows.map((r) => r.attritionPct);
                     const minAttr = attrVals.length > 0 ? Math.min(...attrVals) : 0;
@@ -10067,7 +10289,8 @@ function AttritionAnalyticsSection({
                       );
                     });
                   })()}
-                </tbody>                <tfoot>
+                </tbody>
+                <tfoot>
                   <tr style={{ background: 'rgba(30, 41, 59, 0.85)', fontWeight: 800, borderTop: `1.5px solid ${borderColor}` }}>
                     <td style={{ paddingLeft: '18px', color: '#f8fafc' }}>YTD</td>
                     <td>{fmt(monthlyMatrix.ytd.openingHc)}</td>
@@ -10323,6 +10546,20 @@ function AttritionAnalyticsSection({
   );
 }
 
+/* ---------- Authenticated Motion Wrapper (Mounts after AccessGate verifies) ---------- */
+
+function MotionShell({ deps, children }) {
+  const shellRef = useRef(null);
+  useFluidCinematicMotion(shellRef, deps);
+  return (
+    <div ref={shellRef} className="page">
+      {children}
+    </div>
+  );
+}
+
+/* ---------- Main Dashboard ---------- */
+
 export default function Dashboard({ unitKey = 'overall' }) {
   const initialKey = UNIT_META[unitKey] ? unitKey : 'overall';
   const [activeUnit, setActiveUnit] = useState(initialKey);
@@ -10494,7 +10731,7 @@ export default function Dashboard({ unitKey = 'overall' }) {
         ...(mu.checks || []),
         ...(tetr.checks || []),
       ],
-compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.compliance || []),
+      compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.compliance || []),
       dailyReport: mu.dailyReport || tetr.dailyReport || null,
       attrition: (mu.attrition && mu.attrition.records?.length > 0)
         ? mu.attrition
@@ -10586,7 +10823,7 @@ compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.
   return (
     <AccessGate>
       {({ currentUser, onSignOut }) => (
-        <div className="page">
+        <MotionShell deps={[mainSectionTab, activeUnit, Boolean(data)]}>
           <style jsx global>{`
             :root {
               color-scheme: dark;
@@ -10608,17 +10845,17 @@ compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.
               letter-spacing: -0.02em;
             }
             .wrap, .top-inner {
-             max-width: 100% !important;
-             width: 100% !important;
-             padding-left: 20px !important;
-             padding-right: 20px !important;
+              max-width: 100% !important;
+              width: 100% !important;
+              padding-left: 20px !important;
+              padding-right: 20px !important;
             }
-           @media (max-width: 768px) {
-          .wrap, .top-inner {
-            padding-left: 12px !important;
-            padding-right: 12px !important;
-  }
-}
+            @media (max-width: 768px) {
+              .wrap, .top-inner {
+                padding-left: 12px !important;
+                padding-right: 12px !important;
+              }
+            }
 
             /* Unified Option 6 Panel & Section Header Polish (Applies to ALL Sections) */
             .panel,
@@ -10653,6 +10890,7 @@ compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.
               border-bottom: 1px solid var(--opt6-border) !important;
               padding: 10px 0 14px !important;
               margin-bottom: 16px !important;
+              animation: fcHeaderDrop 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
             }
             .opt6-utility-bar {
               display: flex;
@@ -10698,32 +10936,34 @@ compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.
               box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
               flex-shrink: 0;
             }
+
             /* Option 2: Dual-Brand Lockup in Title Bar */
-.opt6-brand-lockup {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-  padding: 5px 12px;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.035);
-  border: 1px solid var(--opt6-border);
-  margin-right: 4px;
-}
-.opt6-brand-item {
-  display: inline-flex;
-  align-items: center;
-}
-.opt6-brand-sep {
-  width: 1px;
-  height: 22px;
-  background: rgba(148, 163, 184, 0.28);
-}
-.opt6-title-sep {
-  width: 1px;
-  height: 24px;
-  background: rgba(148, 163, 184, 0.22);
-  margin: 0 2px;
-}
+            .opt6-brand-lockup {
+              display: inline-flex;
+              align-items: center;
+              gap: 12px;
+              padding: 5px 12px;
+              border-radius: 9px;
+              background: rgba(255, 255, 255, 0.035);
+              border: 1px solid var(--opt6-border);
+              margin-right: 4px;
+            }
+            .opt6-brand-item {
+              display: inline-flex;
+              align-items: center;
+            }
+            .opt6-brand-sep {
+              width: 1px;
+              height: 22px;
+              background: rgba(148, 163, 184, 0.28);
+            }
+            .opt6-title-sep {
+              width: 1px;
+              height: 24px;
+              background: rgba(148, 163, 184, 0.22);
+              margin: 0 2px;
+            }
+
             /* Compact Segmented Entity Switcher */
             .opt6-entity-seg {
               display: inline-flex;
@@ -10897,27 +11137,28 @@ compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.
             }
 
             /* Wrapped Business Unit Pills (No Scrollbar or Clipping) */
-.opt6-bu-nav {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 14px;
-}
-.chip {
-  background-color: rgba(255, 255, 255, 0.045) !important;
-  border: 1px solid var(--opt6-border) !important;
-  color: #cbd5e1 !important;
-  font-size: 12px !important;
-  font-weight: 600 !important;
-  padding: 5px 11px !important;
-  border-radius: 999px !important;
-  white-space: nowrap !important;
-  transition: all 0.14s ease;
-}
+            .opt6-bu-nav {
+              display: flex;
+              align-items: center;
+              flex-wrap: wrap;
+              gap: 6px;
+              margin-bottom: 14px;
+            }
+            .chip {
+              background-color: rgba(255, 255, 255, 0.045) !important;
+              border: 1px solid var(--opt6-border) !important;
+              color: #cbd5e1 !important;
+              font-size: 12px !important;
+              font-weight: 600 !important;
+              padding: 5px 11px !important;
+              border-radius: 999px !important;
+              white-space: nowrap !important;
+              transition: all 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+            }
             .chip:hover {
               border-color: var(--opt6-border-strong) !important;
               color: #ffffff !important;
+              transform: translateY(-1px);
             }
             .chip.on {
               background-color: #059669 !important;
@@ -10925,7 +11166,170 @@ compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.
               color: #ffffff !important;
               box-shadow: 0 2px 8px rgba(5, 150, 105, 0.28);
             }
-              /* Option 1: Minimalist Underline View Switcher */
+
+            /* ---------- Fluid & Cinematic Global Motion ---------- */
+            .fc-block.fc-pending {
+              opacity: 0;
+              transform: translateY(24px) scale(0.986);
+              will-change: opacity, transform;
+            }
+            .fc-block.fc-visible {
+              animation: fcCinematicReveal 760ms cubic-bezier(0.22, 1, 0.36, 1) var(--fc-delay, 0ms) both;
+            }
+
+            .fc-row.fc-pending {
+              opacity: 0;
+              transform: translateY(12px);
+            }
+            .fc-row.fc-visible {
+              animation: fcRowSlide 520ms cubic-bezier(0.22, 1, 0.36, 1) var(--fc-delay, 0ms) both;
+            }
+
+            .fc-expand-row {
+              animation: fcExpandIn 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+            }
+
+            /* SVG Bar Rise inside charts when parent block reveals */
+            .fc-svg-bar {
+              transform-box: fill-box;
+              transform-origin: center bottom;
+            }
+            .fc-pending .fc-svg-bar {
+              transform: scaleY(0);
+              opacity: 0;
+            }
+            .fc-visible .fc-svg-bar {
+              animation: fcBarGrow 820ms cubic-bezier(0.22, 1, 0.36, 1) var(--fc-bar-delay, 120ms) both;
+            }
+
+            /* SVG Solid Trend Line Draw on reveal (clears dasharray at 100% so resizes never clip) */
+            .fc-pending .fc-svg-line {
+              stroke-dasharray: var(--fc-path-len, 1000);
+              stroke-dashoffset: var(--fc-path-len, 1000);
+            }
+            .fc-visible .fc-svg-line {
+              animation: fcLineDraw 1100ms cubic-bezier(0.22, 1, 0.36, 1) var(--fc-line-delay, 180ms) both;
+            }
+
+            /* Modal Entrances */
+            .fc-modal-backdrop {
+              animation: fcFadeIn 220ms ease-out both;
+            }
+            .fc-modal-panel {
+              animation: fcModalIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+            }
+
+            /* Smooth horizontal progress bar fills across all panels */
+            .panel div[style*='border-radius: 999px'] > div {
+              transition: width 880ms cubic-bezier(0.22, 1, 0.36, 1);
+            }
+
+            /* Subtle executive hover lift on KPI cards */
+            .attr-kpi-grid-6 > div,
+            .cost-kpi-grid > div,
+            .opt6-kpi-grid > * {
+              transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 260ms ease,
+                background 260ms ease;
+            }
+            .attr-kpi-grid-6 > div:hover,
+            .cost-kpi-grid > div:hover,
+            .opt6-kpi-grid > *:hover {
+              transform: translateY(-3px);
+              box-shadow: 0 12px 26px rgba(0, 0, 0, 0.32);
+            }
+
+            @keyframes fcHeaderDrop {
+              0% {
+                opacity: 0;
+                transform: translateY(-10px);
+              }
+              100% {
+                opacity: 1;
+                transform: none;
+              }
+            }
+            @keyframes fcCinematicReveal {
+              0% {
+                opacity: 0;
+                transform: translateY(24px) scale(0.986);
+              }
+              100% {
+                opacity: 1;
+                transform: none;
+              }
+            }
+            @keyframes fcRowSlide {
+              0% {
+                opacity: 0;
+                transform: translateY(12px);
+              }
+              100% {
+                opacity: 1;
+                transform: none;
+              }
+            }
+            @keyframes fcExpandIn {
+              0% {
+                opacity: 0;
+                transform: translateY(-6px);
+              }
+              100% {
+                opacity: 1;
+                transform: none;
+              }
+            }
+            @keyframes fcBarGrow {
+              0% {
+                opacity: 0;
+                transform: scaleY(0);
+              }
+              100% {
+                opacity: 1;
+                transform: scaleY(1);
+              }
+            }
+            @keyframes fcLineDraw {
+              0% {
+                stroke-dasharray: var(--fc-path-len, 1000);
+                stroke-dashoffset: var(--fc-path-len, 1000);
+              }
+              99% {
+                stroke-dasharray: var(--fc-path-len, 1000);
+                stroke-dashoffset: 0;
+              }
+              100% {
+                stroke-dasharray: none;
+                stroke-dashoffset: 0;
+              }
+            }
+            @keyframes fcFadeIn {
+              0% { opacity: 0; }
+              100% { opacity: 1; }
+            }
+            @keyframes fcModalIn {
+              0% {
+                opacity: 0;
+                transform: translateY(18px) scale(0.975);
+              }
+              100% {
+                opacity: 1;
+                transform: none;
+              }
+            }
+            @keyframes fcUnderlineIn {
+              0% {
+                opacity: 0;
+                transform: scaleX(0.35);
+              }
+              100% {
+                opacity: 1;
+                transform: scaleX(1);
+              }
+            }
+
+            /* Option 1: Minimalist Underline View Switcher */
             .opt1-tab-bar {
               display: flex;
               align-items: center;
@@ -10974,6 +11378,7 @@ compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.
               background: #10b981;
               border-radius: 2px 2px 0 0;
               box-shadow: 0 0 12px rgba(16, 185, 129, 0.75);
+              animation: fcUnderlineIn 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
             }
             .opt1-tab-icon {
               display: inline-flex;
@@ -11035,7 +11440,6 @@ compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.
               justify-content: space-between;
               gap: 6px;
               min-height: 92px;
-              transition: border-color 0.15s ease, transform 0.14s ease, background 0.15s ease;
             }
             .opt6-kpi-card.clickable {
               cursor: pointer;
@@ -11043,7 +11447,6 @@ compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.
             .opt6-kpi-card.clickable:hover {
               border-color: var(--opt6-border-strong);
               background: rgba(30, 41, 59, 0.72);
-              transform: translateY(-1px);
             }
             .opt6-kpi-card.accent-sky {
               border-top-color: #38bdf8;
@@ -11089,16 +11492,15 @@ compliance: (mu.compliance && mu.compliance.length > 0) ? mu.compliance : (tetr.
             }
 
             /* Unified Sleek Tables Across All Sections */
-
-table.bu-table {
-  width: 100% !important;
-}
-table.bu-table,
-table.jobs {
-  background-color: #0d1424 !important;
-  color: #f1f5f9 !important;
-  border-collapse: collapse;
-}
+            table.bu-table {
+              width: 100% !important;
+            }
+            table.bu-table,
+            table.jobs {
+              background-color: #0d1424 !important;
+              color: #f1f5f9 !important;
+              border-collapse: collapse;
+            }
             table.bu-table td,
             table.jobs td {
               border-bottom-color: rgba(148, 163, 184, 0.08) !important;
@@ -11152,6 +11554,37 @@ table.jobs {
             svg {
               background: transparent !important;
             }
+
+            /* Accessibility: Honor OS Reduced Motion Preference */
+            @media (prefers-reduced-motion: reduce) {
+              header.top,
+              .fc-block.fc-visible,
+              .fc-row.fc-visible,
+              .fc-expand-row,
+              .fc-visible .fc-svg-bar,
+              .fc-visible .fc-svg-line,
+              .fc-modal-backdrop,
+              .fc-modal-panel,
+              .opt1-tab-btn.active::after {
+                animation: none !important;
+              }
+              .fc-block.fc-pending,
+              .fc-row.fc-pending,
+              .fc-pending .fc-svg-bar {
+                opacity: 1 !important;
+                transform: none !important;
+              }
+              .fc-pending .fc-svg-line {
+                stroke-dasharray: none !important;
+                stroke-dashoffset: 0 !important;
+              }
+              .attr-kpi-grid-6 > div:hover,
+              .cost-kpi-grid > div:hover,
+              .opt6-kpi-grid > *:hover,
+              .chip:hover {
+                transform: none !important;
+              }
+            }
           `}</style>
 
           <header className="top">
@@ -11197,7 +11630,7 @@ table.jobs {
                 )}
               </div>
 
-{/* Main Option 6 Header: Brand + Title + Entity Switcher + Mini Conversion Tickers */}
+              {/* Main Option 6 Header: Brand + Title + Entity Switcher + Mini Conversion Tickers */}
               <div
                 className="opt6-header-main"
                 style={{
@@ -11346,7 +11779,7 @@ table.jobs {
                     <div className="opt6-kpi-head">
                       <span>Open Roles</span>
                     </div>
-                    <strong className="opt6-kpi-num">{fmt(kpi.openRoles)}</strong>
+                    <strong className="opt6-kpi-num"><CountUpNum value={kpi.openRoles} /></strong>
                     <div className="opt6-kpi-sub">
                       {kpi.needToClose > 0 ? (
                         <span
@@ -11396,7 +11829,7 @@ table.jobs {
                       </span>
                     </div>
                     <strong className="opt6-kpi-num" style={{ color: '#f8fafc' }}>
-                      {fmt(kpi.total)}
+                      <CountUpNum value={kpi.total} />
                     </strong>
                     <div className="opt6-kpi-sub">Click for Ad-Hoc · Approved · C/F</div>
                   </div>
@@ -11405,7 +11838,7 @@ table.jobs {
                     <div className="opt6-kpi-head">
                       <span>Yet to Offer</span>
                     </div>
-                    <strong className="opt6-kpi-num">{fmt(kpi.yetToOffer)}</strong>
+                    <strong className="opt6-kpi-num"><CountUpNum value={kpi.yetToOffer} /></strong>
                     <div className="opt6-kpi-sub">Offer pipeline</div>
                   </div>
 
@@ -11413,7 +11846,7 @@ table.jobs {
                     <div className="opt6-kpi-head">
                       <span>Offered</span>
                     </div>
-                    <strong className="opt6-kpi-num">{fmt(kpi.offered)}</strong>
+                    <strong className="opt6-kpi-num"><CountUpNum value={kpi.offered} /></strong>
                     <div className="opt6-kpi-sub">Active offers</div>
                   </div>
 
@@ -11422,7 +11855,7 @@ table.jobs {
                       <span>Joined</span>
                     </div>
                     <strong className="opt6-kpi-num" style={{ color: '#34d399' }}>
-                      {fmt(kpi.joined)}
+                      <CountUpNum value={kpi.joined} />
                     </strong>
                     <div className="opt6-kpi-sub">Current cycle</div>
                   </div>
@@ -11454,7 +11887,7 @@ table.jobs {
                       </span>
                     </div>
                     <strong className="opt6-kpi-num" style={{ color: '#fde047' }}>
-                      {fmt(kpi.pending)}
+                      <CountUpNum value={kpi.pending} />
                     </strong>
                     <div className="opt6-kpi-sub" style={{ color: '#eab308' }}>
                       Click for On Track · Delayed · Critical
@@ -11462,7 +11895,7 @@ table.jobs {
                   </div>
                 </section>
 
-                <section>
+                <section data-motion="reveal">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
                     <h2 style={{ margin: 0 }}>Manpower by Business Unit</h2>
 
@@ -11675,7 +12108,7 @@ table.jobs {
                   </div>
                 </section>
 
-{/* Minimalist Underline View Switcher (Option 1) */}
+                {/* Minimalist Underline View Switcher (Option 1) */}
                 <div
                   role="tablist"
                   aria-label="Dashboard View Switcher"
@@ -11793,22 +12226,22 @@ table.jobs {
                       onOpenCandidateModal={setModalData}
                     />
                   </>
-) : mainSectionTab === 'compliance' ? (
-    <ComplianceSection
-      compliance={data.compliance || []}
-    />
-) : mainSectionTab === 'attrition' ? (
-    <AttritionAnalyticsSection
-      attritionData={data.attrition}
-      momSeries={data.momSeries || []}
-      unitKey={activeUnit}
-      selectedBu={bu}
-    />
-  ) : (
-    <DailyReportSection
-      dailyReport={data.dailyReport}
-    />
-  )}
+                ) : mainSectionTab === 'compliance' ? (
+                  <ComplianceSection
+                    compliance={data.compliance || []}
+                  />
+                ) : mainSectionTab === 'attrition' ? (
+                  <AttritionAnalyticsSection
+                    attritionData={data.attrition}
+                    momSeries={data.momSeries || []}
+                    unitKey={activeUnit}
+                    selectedBu={bu}
+                  />
+                ) : (
+                  <DailyReportSection
+                    dailyReport={data.dailyReport}
+                  />
+                )}
 
                 {checks.length > 0 && (
                   <details className="checks">
@@ -11857,7 +12290,7 @@ table.jobs {
           {modalData && (
             <CandidateModal modalData={modalData} onClose={() => setModalData(null)} />
           )}
-        </div>
+        </MotionShell>
       )}
     </AccessGate>
   );
