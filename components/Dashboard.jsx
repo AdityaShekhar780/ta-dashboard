@@ -11176,11 +11176,20 @@ export default function Dashboard({ unitKey = 'overall' }) {
           <style jsx global>{`
 :root {
               color-scheme: dark;
-              --opt6-bg: #080d16;
+              --aurora-strength: 1.80;
+              --glass-alpha: 0.16;
+              --glass-blur: 28px;
+              --opt6-bg: #050912;
               --opt6-surface: #0f172a;
-              --opt6-surface-soft: rgba(15, 23, 42, 0.68);
-              --opt6-border: rgba(148, 163, 184, 0.14);
-              --opt6-border-strong: rgba(148, 163, 184, 0.28);
+              --opt6-surface-soft: rgba(15, 23, 42, var(--glass-alpha));
+              --opt6-glass-sheen: linear-gradient(
+                145deg,
+                rgba(255, 255, 255, 0.11) 0%,
+                rgba(15, 23, 42, var(--glass-alpha)) 52%,
+                rgba(8, 13, 24, 0.22) 100%
+              );
+              --opt6-border: rgba(255, 255, 255, 0.15);
+              --opt6-border-strong: rgba(255, 255, 255, 0.26);
             }
             html, body {
               background-color: var(--opt6-bg) !important;
@@ -11195,7 +11204,7 @@ export default function Dashboard({ unitKey = 'overall' }) {
               color: #f1f5f9 !important;
               overflow-x: clip;
             }
-            /* Fixed Full-Page Option 1 Aurora Mesh (Zero Scroll Repaints) */
+            /* Fixed Full-Page Multi-Tone Aurora Mesh (1.80x Strength, Static for Smooth Scroll) */
             .page::before {
               content: '';
               position: fixed;
@@ -11203,11 +11212,24 @@ export default function Dashboard({ unitKey = 'overall' }) {
               z-index: 0;
               pointer-events: none;
               background:
-                radial-gradient(760px 440px at 12% 10%, rgba(16, 185, 129, 0.115), transparent 68%),
-                radial-gradient(640px 380px at 88% 6%, rgba(234, 179, 8, 0.08), transparent 66%),
-                radial-gradient(680px 460px at 86% 86%, rgba(234, 179, 8, 0.065), transparent 70%),
-                radial-gradient(620px 420px at 10% 82%, rgba(16, 185, 129, 0.06), transparent 72%),
-                linear-gradient(180deg, #090f1a 0%, #080c14 55%, #070b12 100%);
+                radial-gradient(960px 600px at 8% 8%, rgba(16, 185, 129, 0.43), transparent 65%),
+                radial-gradient(820px 520px at 36% 24%, rgba(6, 182, 212, 0.25), transparent 68%),
+                radial-gradient(800px 500px at 90% 4%, rgba(234, 179, 8, 0.31), transparent 64%),
+                radial-gradient(860px 640px at 78% 52%, rgba(99, 102, 241, 0.23), transparent 70%),
+                radial-gradient(880px 560px at 14% 88%, rgba(20, 184, 166, 0.29), transparent 68%),
+                radial-gradient(700px 480px at 88% 92%, rgba(245, 158, 11, 0.22), transparent 68%),
+                linear-gradient(160deg, #07101f 0%, #050912 48%, #080d18 100%);
+            }
+            /* Subtle Top Specular Sheen & Soft Vignette for Text Legibility */
+            .page::after {
+              content: '';
+              position: fixed;
+              inset: 0;
+              z-index: 0;
+              pointer-events: none;
+              background:
+                radial-gradient(120% 80% at 50% 0%, rgba(255, 255, 255, 0.04), transparent 55%),
+                radial-gradient(100% 100% at 50% 50%, rgba(2, 6, 15, 0.14) 40%, rgba(2, 6, 15, 0.48) 100%);
             }
             .page > header.top,
             .page > main.wrap {
@@ -11232,17 +11254,20 @@ export default function Dashboard({ unitKey = 'overall' }) {
               }
             }
 
-            /* Unified Translucent Glass Panels & Section Headers */
+            /* Unified Crystal-Glass Panels Across Every Tab */
             .panel,
             section.panel,
             .figs > div {
-              background-color: var(--opt6-surface-soft) !important;
+              background: var(--opt6-glass-sheen) !important;
               border: 1px solid var(--opt6-border) !important;
               border-radius: 14px !important;
               color: #f1f5f9 !important;
+              backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
               box-shadow:
-                inset 0 1px 0 rgba(255, 255, 255, 0.05),
-                0 10px 30px rgba(0, 0, 0, 0.34);
+                inset 0 1px 0 rgba(255, 255, 255, 0.18),
+                inset 0 -1px 0 rgba(255, 255, 255, 0.04),
+                0 14px 40px rgba(0, 0, 0, 0.36);
             }
             .panel h2,
             section.panel h2,
@@ -11260,20 +11285,23 @@ export default function Dashboard({ unitKey = 'overall' }) {
               color: #eab308 !important;
             }
 
-            /* Top Header Bar: Option 1 Aurora Glow + Option 2 Emerald-to-Gold Bottom Accent */
+            /* Frosted Crystal-Glass Header + Emerald-to-Gold Accent Line */
             header.top {
               position: relative;
-              background:
-                radial-gradient(560px 210px at 13% 76%, rgba(16, 185, 129, 0.17), transparent 72%),
-                radial-gradient(460px 180px at 88% 12%, rgba(234, 179, 8, 0.14), transparent 70%),
-                linear-gradient(180deg, rgba(13, 21, 37, 0.92) 0%, rgba(9, 14, 24, 0.86) 100%) !important;
+              background: linear-gradient(
+                180deg,
+                rgba(15, 23, 42, 0.28) 0%,
+                rgba(9, 14, 24, 0.18) 100%
+              ) !important;
               border-top: none !important;
               border-bottom: none !important;
               padding: 10px 0 16px !important;
               margin-bottom: 18px !important;
-              backdrop-filter: blur(12px);
-              -webkit-backdrop-filter: blur(12px);
-              box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+              backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.14),
+                0 12px 34px rgba(0, 0, 0, 0.3);
               animation: fcHeaderDrop 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
             }
             header.top::after {
@@ -11286,15 +11314,27 @@ export default function Dashboard({ unitKey = 'overall' }) {
               pointer-events: none;
               background: linear-gradient(
                 90deg,
-                rgba(16, 185, 129, 0.25) 0%,
+                rgba(16, 185, 129, 0.3) 0%,
                 #10b981 18%,
                 #34d399 44%,
                 #eab308 78%,
-                rgba(234, 179, 8, 0.35) 100%
+                rgba(234, 179, 8, 0.4) 100%
               );
               box-shadow:
-                0 0 14px rgba(16, 185, 129, 0.28),
-                0 0 18px rgba(234, 179, 8, 0.22);
+                0 0 16px rgba(16, 185, 129, 0.38),
+                0 0 20px rgba(234, 179, 8, 0.28);
+            }
+            header.top .refresh {
+              background: rgba(234, 179, 8, 0.14) !important;
+              border: 1px solid rgba(234, 179, 8, 0.5) !important;
+              color: #fde047 !important;
+              backdrop-filter: blur(14px);
+              -webkit-backdrop-filter: blur(14px);
+              box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+            }
+            header.top .refresh:hover:not(:disabled) {
+              background: rgba(234, 179, 8, 0.24) !important;
+              border-color: rgba(250, 204, 21, 0.78) !important;
             }
             .opt6-utility-bar {
               display: flex;
@@ -11304,7 +11344,7 @@ export default function Dashboard({ unitKey = 'overall' }) {
               flex-wrap: wrap;
               padding-bottom: 10px;
               margin-bottom: 12px;
-              border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+              border-bottom: 1px solid rgba(255, 255, 255, 0.11);
             }
             .opt6-header-main {
               display: flex;
@@ -11339,7 +11379,7 @@ export default function Dashboard({ unitKey = 'overall' }) {
               height: 8px;
               border-radius: 50%;
               background: #10b981;
-              box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+              box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.26);
               flex-shrink: 0;
             }
 
