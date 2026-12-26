@@ -9113,7 +9113,128 @@ function mergeFunnelAnalytics(muFa = {}, tetrFa = {}) {
     byBuAndRecruiter,
   };
 }
+/* ---------- Option 2: Dual-Brand Lockup (Masters' Union | TETR) ---------- */
 
+function DualBrandLockup({ activeUnit = 'overall' }) {
+  const [muImgError, setMuImgError] = useState(false);
+  const [tetrImgError, setTetrImgError] = useState(false);
+
+  const muDimmed = activeUnit === 'tetr';
+  const tetrDimmed = activeUnit === 'mu';
+
+  return (
+    <div
+      className="opt6-brand-lockup"
+      aria-label="Masters' Union and TETR"
+      style={{ display: 'inline-flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}
+    >
+      {/* Masters' Union Brand Mark */}
+      <div
+        className="opt6-brand-item"
+        style={{
+          opacity: muDimmed ? 0.45 : 1,
+          transition: 'opacity 0.16s ease',
+          display: 'inline-flex',
+          alignItems: 'center',
+        }}
+        title="Masters' Union"
+      >
+        {!muImgError ? (
+          <img
+            src="/logos/mu-logo.png"
+            alt="Masters' Union"
+            onError={() => setMuImgError(true)}
+            style={{
+              height: '32px',
+              width: 'auto',
+              objectFit: 'contain',
+              display: 'block',
+              mixBlendMode: 'screen',
+            }}
+          />
+        ) : (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M4 17.5L9.5 6.5L12 13L16.5 6.5L20 17.5"
+                stroke="#f8fafc"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.02 }}>
+              <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.02em' }}>
+                masters’
+              </span>
+              <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.02em' }}>
+                union
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <span className="opt6-brand-sep" aria-hidden="true" />
+
+      {/* TETR Brand Mark */}
+      <div
+        className="opt6-brand-item"
+        style={{
+          opacity: tetrDimmed ? 0.45 : 1,
+          transition: 'opacity 0.16s ease',
+          display: 'inline-flex',
+          alignItems: 'center',
+        }}
+        title="TETR College of Business"
+      >
+        {!tetrImgError ? (
+          <img
+            src="/logos/tetr-logo.png"
+            alt="TETR"
+            onError={() => setTetrImgError(true)}
+            style={{
+              height: '30px',
+              width: 'auto',
+              objectFit: 'contain',
+              display: 'block',
+              borderRadius: '4px',
+            }}
+          />
+        ) : (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
+            <span
+              style={{
+                width: '22px',
+                height: '22px',
+                borderRadius: '5px',
+                background: '#059669',
+                border: '1px solid rgba(16, 185, 129, 0.6)',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                color: '#090d16',
+                fontWeight: 900,
+                fontSize: '14px',
+                lineHeight: 1,
+              }}
+            >
+              T
+            </span>
+            <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.05 }}>
+              <span style={{ fontSize: '12px', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.04em' }}>
+                TETR
+              </span>
+              <span style={{ fontSize: '8.5px', fontWeight: 600, color: '#94a3b8', letterSpacing: '0.02em' }}>
+                College of Business
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 /* ---------- Attrition & Retention Analytics Section ---------- */
 
 const SALARY_BRACKETS = [
