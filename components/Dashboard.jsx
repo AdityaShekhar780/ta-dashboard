@@ -2907,7 +2907,7 @@ function RecruitmentFunnelAndBifurcationSection({
   };
 
   const cardBg = 'rgba(255, 255, 255, 0.03)';
-  const subCardBg = 'rgba(15, 23, 42, 0.58)';
+  const subCardBg = 'rgba(15, 23, 42, 0.16)';
   const borderColor = 'rgba(255, 255, 255, 0.1)';
   const rowBorder = '1px solid rgba(255, 255, 255, 0.055)';
   const textColor = '#f1f5f9';
@@ -4552,7 +4552,7 @@ function CostAndRoiAnalyticsSection({
   const roiTarget = Number(activeCostStore?.roiTarget || 15);
 
   const cardBg = 'rgba(255, 255, 255, 0.03)';
-  const subCardBg = 'rgba(15, 23, 42, 0.55)';
+  const subCardBg = 'rgba(15, 23, 42, 0.16)';
   const borderColor = 'rgba(255, 255, 255, 0.1)';
   const rowBorder = '1px solid rgba(255, 255, 255, 0.055)';
   const textColor = '#f1f5f9';
@@ -5689,7 +5689,7 @@ function ChannelAnalysisSection({
             minWidth: 0,
             padding: '18px',
             borderRadius: '10px',
-            background: 'rgba(0,0,0,0.22)',
+            background: 'rgba(15, 23, 42, 0.16)',
             border: `1px solid ${borderColor}`,
             display: 'flex',
             flexDirection: 'column',
@@ -5728,7 +5728,7 @@ function ChannelAnalysisSection({
             minWidth: 0,
             padding: '18px',
             borderRadius: '10px',
-            background: 'rgba(0,0,0,0.22)',
+            background: 'rgba(15, 23, 42, 0.16)',
             border: `1px solid ${borderColor}`,
             display: 'flex',
             flexDirection: 'column',
@@ -5768,7 +5768,7 @@ function ChannelAnalysisSection({
             minWidth: 0,
             padding: '18px',
             borderRadius: '10px',
-            background: 'rgba(0,0,0,0.22)',
+            background: 'rgba(15, 23, 42, 0.16)',
             border: `1px solid ${borderColor}`,
             display: 'flex',
             flexDirection: 'column',
@@ -5837,7 +5837,7 @@ function ChannelAnalysisSection({
             overflow: 'hidden',
             padding: '18px',
             borderRadius: '10px',
-            background: 'rgba(0,0,0,0.22)',
+            background: 'rgba(15, 23, 42, 0.16)',
             border: `1px solid ${borderColor}`,
             boxSizing: 'border-box',
             display: 'flex',
@@ -7242,7 +7242,7 @@ function ComplianceSection({ compliance = [] }) {
   }, [filteredItems, freqTab, activeDate, activeWeek, activeMonth]);
 
   const cardBg = 'rgba(255, 255, 255, 0.03)';
-  const subBg = 'rgba(15, 23, 42, 0.55)';
+  const subBg = 'rgba(15, 23, 42, 0.16)';
   const borderColor = 'rgba(255, 255, 255, 0.1)';
   const rowBorder = '1px solid rgba(255, 255, 255, 0.06)';
   const textColor = '#f1f5f9';
@@ -7941,7 +7941,7 @@ function DailyReportSection({ dailyReport }) {
   }, [mtdModal, mtdSearch]);
 
   const cardBg = 'rgba(255, 255, 255, 0.03)';
-  const subCardBg = 'rgba(15, 23, 42, 0.55)';
+  const subCardBg = 'rgba(15, 23, 42, 0.16)';
   const borderColor = 'rgba(255, 255, 255, 0.1)';
   const rowBorder = '1px solid rgba(255, 255, 255, 0.06)';
   const textColor = '#f1f5f9';
@@ -9598,9 +9598,22 @@ function AttritionAnalyticsSection({
       };
     });
 
-    const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
+const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
     const ytdClosing = rows.length > 0 ? rows[rows.length - 1].closingHc : 0;
     const ytdAvgHc = rows.length > 0 ? sumAvgHc / rows.length : 0;
+    const validAttrRows = rows.filter((r) => r.avgHc > 0);
+    const avgAttrPct =
+      validAttrRows.length > 0
+        ? validAttrRows.reduce((sum, r) => sum + r.attritionPct, 0) / validAttrRows.length
+        : 0;
+    const avgVolPct =
+      validAttrRows.length > 0
+        ? validAttrRows.reduce((sum, r) => sum + r.volPct, 0) / validAttrRows.length
+        : 0;
+    const avgInvolPct =
+      validAttrRows.length > 0
+        ? validAttrRows.reduce((sum, r) => sum + r.involPct, 0) / validAttrRows.length
+        : 0;
     const lastRow = rows[rows.length - 1] || {};
 
     return {
@@ -9613,9 +9626,9 @@ function AttritionAnalyticsSection({
         involExits: cumInvol,
         closingHc: ytdClosing,
         avgHc: ytdAvgHc,
-        attritionPct: ytdAvgHc > 0 ? (cumExits / ytdAvgHc) * 100 : 0,
-        volPct: ytdAvgHc > 0 ? (cumVol / ytdAvgHc) * 100 : 0,
-        involPct: ytdAvgHc > 0 ? (cumInvol / ytdAvgHc) * 100 : 0,
+        attritionPct: avgAttrPct,
+        volPct: avgVolPct,
+        involPct: avgInvolPct,
         annualisedPct: lastRow.annualisedPct || 0,
         annVolPct: lastRow.annVolPct || 0,
         annInvolPct: lastRow.annInvolPct || 0,
@@ -9847,7 +9860,7 @@ function AttritionAnalyticsSection({
     salaryFilter !== 'all';
 
   const cardBg = 'rgba(255, 255, 255, 0.03)';
-  const subCardBg = 'rgba(15, 23, 42, 0.58)';
+  const subCardBg = 'rgba(15, 23, 42, 0.16)';
   const borderColor = 'rgba(255, 255, 255, 0.1)';
   const rowBorder = '1px solid rgba(255, 255, 255, 0.055)';
   const textColor = '#f1f5f9';
@@ -11955,6 +11968,104 @@ table.bu-table,
             table.sleek-funnel-table,
             svg {
               background: transparent !important;
+            }
+              /* Crystal-Glass Overrides for Header Pills, BU Chips, KPIs, Tables & Modals */
+            .opt6-brand-lockup,
+            .opt6-entity-seg,
+            .opt6-ticker-shell {
+              background: rgba(15, 23, 42, var(--glass-alpha)) !important;
+              border-color: rgba(255, 255, 255, 0.16) !important;
+              backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.16),
+                0 6px 22px rgba(0, 0, 0, 0.26);
+            }
+            .chip {
+              background: rgba(255, 255, 255, 0.06) !important;
+              border-color: rgba(255, 255, 255, 0.14) !important;
+              backdrop-filter: blur(18px) saturate(155%);
+              -webkit-backdrop-filter: blur(18px) saturate(155%);
+            }
+            .chip.on {
+              background: rgba(16, 185, 129, 0.85) !important;
+              border-color: rgba(52, 211, 153, 0.88) !important;
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.25),
+                0 4px 16px rgba(16, 185, 129, 0.34);
+            }
+            .opt6-kpi-card {
+              background: var(--opt6-glass-sheen) !important;
+              border: 1px solid rgba(255, 255, 255, 0.15) !important;
+              border-top-width: 2px !important;
+              backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.18),
+                0 8px 26px rgba(0, 0, 0, 0.28);
+            }
+            .opt6-kpi-card.clickable:hover {
+              background: linear-gradient(
+                145deg,
+                rgba(255, 255, 255, 0.14) 0%,
+                rgba(15, 23, 42, 0.26) 60%
+              ) !important;
+              border-color: rgba(255, 255, 255, 0.28) !important;
+            }
+            .opt6-kpi-card.accent-sky {
+              border-top-color: #38bdf8 !important;
+              background: linear-gradient(155deg, rgba(56, 189, 248, 0.18) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
+            }
+            .opt6-kpi-card.accent-emerald {
+              border-top-color: #10b981 !important;
+              background: linear-gradient(155deg, rgba(16, 185, 129, 0.19) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
+            }
+            .opt6-kpi-card.accent-gold {
+              border-top-color: #eab308 !important;
+              background: linear-gradient(155deg, rgba(234, 179, 8, 0.19) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
+            }
+
+            /* Frosted Outer Manpower Table */
+            main.wrap > section > .table-scroll {
+              background: var(--opt6-glass-sheen) !important;
+              border: 1px solid var(--opt6-border) !important;
+              backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.16),
+                0 12px 34px rgba(0, 0, 0, 0.32);
+            }
+            table.bu-table,
+            table.jobs {
+              background-color: transparent !important;
+            }
+            table.bu-table thead th,
+            table.jobs thead th {
+              background-color: rgba(15, 23, 42, 0.34) !important;
+            }
+            table.bu-table tbody tr:hover,
+            table.jobs tbody tr:hover {
+              background: rgba(255, 255, 255, 0.065) !important;
+            }
+
+            /* Frosted Glass Modals (kept denser so underlying numbers don't bleed through) */
+            .fc-modal-backdrop {
+              background: rgba(3, 7, 18, 0.6) !important;
+              backdrop-filter: blur(10px);
+              -webkit-backdrop-filter: blur(10px);
+            }
+            .fc-modal-panel {
+              background: linear-gradient(
+                145deg,
+                rgba(19, 29, 48, 0.82) 0%,
+                rgba(9, 14, 24, 0.88) 100%
+              ) !important;
+              border: 1px solid rgba(255, 255, 255, 0.18) !important;
+              backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.16),
+                0 24px 64px rgba(0, 0, 0, 0.55) !important;
             }
 
             /* Accessibility: Honor OS Reduced Motion Preference */
