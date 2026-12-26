@@ -339,75 +339,93 @@ function matchesMetric(candidate, metricType) {
   return true;
 }
 
-/* ---------- Fluid & Cinematic Motion System ---------- */
+/* ---------- Fluid & Cinematic Motion System (Zero-Reflow GPU Engine) ---------- */
 
 function CountUpNum({
   value,
   decimals = 0,
   prefix = '',
   suffix = '',
-  duration = 880,
+  duration = 700,
   formatInt = true,
   formatter = null,
 }) {
-  const [display, setDisplay] = useState(value);
-  const prevRef = useRef(0);
+  const spanRef = useRef(null);
+  const prevRef = useRef(null);
+
+  const formatNum = useCallback(
+    (num) => {
+      if (num === null || num === undefined || !Number.isFinite(Number(num))) return '—';
+      const n = Number(num);
+      if (typeof formatter === 'function') return `${prefix}${formatter(n)}${suffix}`;
+      const formatted =
+        decimals > 0
+          ? n.toFixed(decimals)
+          : formatInt
+          ? fmt(Math.round(n))
+          : String(Math.round(n));
+      return `${prefix}${formatted}${suffix}`;
+    },
+    [decimals, prefix, suffix, formatInt, formatter]
+  );
+
+  // Initial static render (updates happen directly on the text node with 0 React re-renders)
+  const initialText = useMemo(() => formatNum(value), []);
 
   useEffect(() => {
+    const el = spanRef.current;
+    if (!el) return;
+
+    const writeText = (str) => {
+      // Mutating nodeValue avoids childList MutationObserver triggers completely
+      if (el.firstChild && el.firstChild.nodeType === 3) {
+        el.firstChild.nodeValue = str;
+      } else {
+        el.textContent = str;
+      }
+    };
+
     if (value === null || value === undefined || !Number.isFinite(Number(value))) {
-      setDisplay(null);
+      prevRef.current = null;
+      writeText('—');
       return;
     }
+
     const target = Number(value);
     const reduced =
       typeof window !== 'undefined' &&
       window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    if (reduced) {
+    if (reduced || prevRef.current === target) {
       prevRef.current = target;
-      setDisplay(target);
+      writeText(formatNum(target));
       return;
     }
 
-    const startVal = Number.isFinite(prevRef.current) ? prevRef.current : 0;
+    const startVal =
+      prevRef.current !== null && Number.isFinite(prevRef.current) ? prevRef.current : 0;
     const startTime = performance.now();
     let rafId = 0;
 
     const tick = (now) => {
       const progress = Math.min(1, (now - startTime) / duration);
-      const eased = 1 - Math.pow(1 - progress, 4);
-      const current = startVal + (target - startVal) * eased;
-      setDisplay(current);
+      // Expo ease-out for silky landing
+      const eased = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
+      writeText(formatNum(startVal + (target - startVal) * eased));
       if (progress < 1) {
         rafId = requestAnimationFrame(tick);
       } else {
         prevRef.current = target;
-        setDisplay(target);
+        writeText(formatNum(target));
       }
     };
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [value, duration]);
+  }, [value, duration, formatNum]);
 
-  if (display === null || display === undefined || !Number.isFinite(Number(display))) {
-    return '—';
-  }
-
-  const num = Number(display);
-  if (typeof formatter === 'function') {
-    return `${prefix}${formatter(num)}${suffix}`;
-  }
-
-  const formatted =
-    decimals > 0
-      ? num.toFixed(decimals)
-      : formatInt
-      ? fmt(Math.round(num))
-      : String(Math.round(num));
-
-  return `${prefix}${formatted}${suffix}`;
+  return <span ref={spanRef}>{initialText}</span>;
 }
 
 function useFluidCinematicMotion(containerRef, deps = []) {
@@ -419,6 +437,7 @@ function useFluidCinematicMotion(containerRef, deps = []) {
       window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced) return;
 
+    // Animate compact card/chart blocks only (avoids 50+ nested <tr> compositor layers)
     const REVEAL_SELECTORS = [
       '.panel',
       '.opt6-kpi-grid > *',
@@ -430,123 +449,143 @@ function useFluidCinematicMotion(containerRef, deps = []) {
       '.channel-analysis-grid > *',
       '.cost-kpi-grid > *',
       '.daily-top-grid > *',
-      '.bu-table > tbody > tr',
-      '.attr-hc-table tbody tr',
-      '.rec-compact-table tbody tr',
-      '.sleek-funnel-table tbody tr',
-      '.comp-table tbody tr',
-      '.daily-table tbody tr',
       '[data-motion="reveal"]',
     ].join(', ');
 
+    const MULTI_CARD_CHILD =
+      '.attr-kpi-grid-6, .funnel-visual-top, .channel-analysis-grid, .cost-kpi-grid, .daily-top-grid';
+
     const revealNode = (el) => {
+      if (el.dataset.fcState === 'done') return;
+      el.dataset.fcState = 'done';
       el.classList.remove('fc-pending');
       el.classList.add('fc-visible');
-      el.dataset.fcState = 'done';
+
+      // Release GPU promotion once the transition completes to keep scrolling feather-light
+      const cleanup = () => {
+        el.classList.add('fc-settled');
+        el.style.removeProperty('--fc-delay');
+      };
+      el.addEventListener('transitionend', cleanup, { once: true });
+      setTimeout(cleanup, 950);
     };
 
     const observer = new IntersectionObserver(
       (entries) => {
-        entries.forEach((entry) => {
-          if (!entry.isIntersecting) return;
-          revealNode(entry.target);
-          observer.unobserve(entry.target);
-        });
+        const toReveal = [];
+        for (let i = 0; i < entries.length; i++) {
+          if (entries[i].isIntersecting) {
+            toReveal.push(entries[i].target);
+            observer.unobserve(entries[i].target);
+          }
+        }
+        if (toReveal.length) {
+          requestAnimationFrame(() => {
+            toReveal.forEach(revealNode);
+          });
+        }
       },
       {
-        threshold: 0,
-        rootMargin: '80px 0px 80px 0px',
+        threshold: 0.01,
+        rootMargin: '40px 0px 40px 0px',
       }
     );
 
     const registerElements = () => {
-      const nodes = root.querySelectorAll(REVEAL_SELECTORS);
-      const viewportLimit = window.innerHeight + 80;
+      const nodes = Array.from(root.querySelectorAll(REVEAL_SELECTORS));
+      const viewportLimit = window.innerHeight + 40;
 
-      nodes.forEach((el) => {
-        if (el.dataset.fcState === 'done') return;
+      // Phase 1: Batch ALL DOM reads first (zero interleaved layout thrashing)
+      const candidates = [];
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        if (el.dataset.fcState === 'done') continue;
 
-        // Skip motion inside screenshot-compact Daily Report view
-        if (el.closest('[data-screenshot-mode="true"]')) {
-          revealNode(el);
-          return;
+        // Skip outer tall wrapper panels that already animate their inner cards individually
+        if (el.classList.contains('panel') && el.querySelector(MULTI_CARD_CHILD)) {
+          el.dataset.fcState = 'done';
+          continue;
         }
 
-        // Only compute stagger & arm once, but always re-check/observe if still 'armed'
+        const isScreenshot = Boolean(el.closest('[data-screenshot-mode="true"]'));
+        const top = el.getBoundingClientRect().top;
+        const parent = el.parentElement;
+        const siblingIdx = parent ? Math.max(0, Array.prototype.indexOf.call(parent.children, el)) : 0;
+
+        candidates.push({ el, isScreenshot, inView: top < viewportLimit, siblingIdx });
+      }
+
+      // Phase 2: Batch ALL DOM writes after reads finish
+      const immediateReveal = [];
+      for (let i = 0; i < candidates.length; i++) {
+        const { el, isScreenshot, inView, siblingIdx } = candidates[i];
+        if (isScreenshot) {
+          el.dataset.fcState = 'done';
+          continue;
+        }
+
         if (el.dataset.fcState !== 'armed') {
           el.dataset.fcState = 'armed';
-
-          const parent = el.parentElement;
-          const isRow = el.tagName === 'TR';
-          let siblingIdx = 0;
-          if (parent) {
-            siblingIdx = Math.max(0, Array.from(parent.children).indexOf(el));
-          }
-
-          const delayMs = isRow
-            ? Math.min(siblingIdx, 14) * 34
-            : Math.min(siblingIdx, 6) * 72;
-
+          const delayMs = Math.min(siblingIdx, 5) * 48;
           el.style.setProperty('--fc-delay', `${delayMs}ms`);
-          el.classList.add(isRow ? 'fc-row' : 'fc-block', 'fc-pending');
+          el.classList.add('fc-block', 'fc-pending');
 
-          // Arm SVG bars inside this block
-          el.querySelectorAll('svg rect[rx="3"], svg rect[rx="5"]').forEach((bar, idx) => {
-            if (bar.dataset.fcBarArmed) return;
+          // Arm GPU-composited SVG bar rises inside this card
+          const bars = el.querySelectorAll('svg rect[rx="3"], svg rect[rx="5"]');
+          for (let b = 0; b < bars.length; b++) {
+            const bar = bars[b];
+            if (bar.dataset.fcBarArmed) continue;
             bar.dataset.fcBarArmed = '1';
-            bar.style.setProperty('--fc-bar-delay', `${120 + Math.min(idx, 18) * 30}ms`);
+            bar.style.setProperty('--fc-bar-delay', `${90 + Math.min(b, 14) * 24}ms`);
             bar.classList.add('fc-svg-bar');
-          });
-
-          // Arm solid SVG trend lines (skip dashed paths so dashes stay intact)
-          el.querySelectorAll('svg polyline, svg path[fill="none"]:not([stroke-dasharray])').forEach((line, idx) => {
-            if (line.dataset.fcLineArmed) return;
-            if (typeof line.getTotalLength !== 'function') return;
-            try {
-              const len = Math.ceil(line.getTotalLength());
-              if (!len || len < 24) return;
-              line.dataset.fcLineArmed = '1';
-              line.style.setProperty('--fc-path-len', String(len));
-              line.style.setProperty('--fc-line-delay', `${180 + Math.min(idx, 6) * 90}ms`);
-              line.classList.add('fc-svg-line');
-            } catch {}
-          });
+          }
         }
 
-        const rect = el.getBoundingClientRect();
-        if (rect.top < viewportLimit) {
-          requestAnimationFrame(() => revealNode(el));
+        if (inView) {
+          immediateReveal.push(el);
         } else {
           observer.observe(el);
         }
-      });
+      }
+
+      // Double-rAF guarantees the browser paints the starting state before transitioning in
+      if (immediateReveal.length) {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            immediateReveal.forEach(revealNode);
+          });
+        });
+      }
     };
 
     registerElements();
 
-    const mutObserver = new MutationObserver(() => {
-      registerElements();
+    // Debounce MutationObserver to 1 rAF and ignore non-element mutations
+    let mutRaf = 0;
+    const mutObserver = new MutationObserver((mutations) => {
+      let hasNewElements = false;
+      for (let i = 0; i < mutations.length; i++) {
+        const added = mutations[i].addedNodes;
+        for (let j = 0; j < added.length; j++) {
+          if (added[j].nodeType === 1) {
+            hasNewElements = true;
+            break;
+          }
+        }
+        if (hasNewElements) break;
+      }
+      if (!hasNewElements || mutRaf) return;
+      mutRaf = requestAnimationFrame(() => {
+        mutRaf = 0;
+        registerElements();
+      });
     });
     mutObserver.observe(root, { childList: true, subtree: true });
 
-    const onScrollCheck = () => {
-      const armed = root.querySelectorAll('[data-fc-state="armed"]');
-      if (!armed.length) return;
-      const limit = window.innerHeight + 80;
-      armed.forEach((el) => {
-        if (el.getBoundingClientRect().top < limit) {
-          revealNode(el);
-          observer.unobserve(el);
-        }
-      });
-    };
-
-    window.addEventListener('scroll', onScrollCheck, { passive: true });
-
     return () => {
+      if (mutRaf) cancelAnimationFrame(mutRaf);
       observer.disconnect();
       mutObserver.disconnect();
-      window.removeEventListener('scroll', onScrollCheck);
     };
   }, deps);
 }
@@ -11189,141 +11228,91 @@ export default function Dashboard({ unitKey = 'overall' }) {
               box-shadow: 0 2px 8px rgba(5, 150, 105, 0.28);
             }
 
-            /* ---------- Fluid & Cinematic Global Motion ---------- */
+/* ---------- Fluid & Cinematic Global Motion (60/120fps GPU Composited) ---------- */
+            .fc-block {
+              transition:
+                opacity 620ms cubic-bezier(0.16, 1, 0.3, 1) var(--fc-delay, 0ms),
+                transform 680ms cubic-bezier(0.16, 1, 0.3, 1) var(--fc-delay, 0ms);
+            }
             .fc-block.fc-pending {
               opacity: 0;
-              transform: translateY(24px) scale(0.986);
+              transform: translate3d(0, 16px, 0);
               will-change: opacity, transform;
             }
             .fc-block.fc-visible {
-              animation: fcCinematicReveal 760ms cubic-bezier(0.22, 1, 0.36, 1) var(--fc-delay, 0ms) both;
+              opacity: 1;
+              transform: translate3d(0, 0, 0);
             }
-
-            .fc-row.fc-pending {
-              opacity: 0;
-              transform: translateY(12px);
-            }
-            .fc-row.fc-visible {
-              animation: fcRowSlide 520ms cubic-bezier(0.22, 1, 0.36, 1) var(--fc-delay, 0ms) both;
+            .fc-block.fc-settled {
+              will-change: auto;
+              transform: none;
+              transition:
+                transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+                box-shadow 240ms cubic-bezier(0.16, 1, 0.3, 1),
+                border-color 220ms ease,
+                background-color 220ms ease;
             }
 
             .fc-expand-row {
-              animation: fcExpandIn 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+              animation: fcExpandIn 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
             }
 
-            /* SVG Bar Rise inside charts when parent block reveals */
+            /* GPU-composited SVG Bar Rise inside charts */
             .fc-svg-bar {
               transform-box: fill-box;
               transform-origin: center bottom;
+              transition:
+                transform 720ms cubic-bezier(0.16, 1, 0.3, 1) var(--fc-bar-delay, 90ms),
+                opacity 480ms ease-out var(--fc-bar-delay, 90ms);
             }
             .fc-pending .fc-svg-bar {
-              transform: scaleY(0);
+              transform: scaleY(0.01);
               opacity: 0;
             }
             .fc-visible .fc-svg-bar {
-              animation: fcBarGrow 820ms cubic-bezier(0.22, 1, 0.36, 1) var(--fc-bar-delay, 120ms) both;
-            }
-
-            /* SVG Solid Trend Line Draw on reveal (clears dasharray at 100% so resizes never clip) */
-            .fc-pending .fc-svg-line {
-              stroke-dasharray: var(--fc-path-len, 1000);
-              stroke-dashoffset: var(--fc-path-len, 1000);
-            }
-            .fc-visible .fc-svg-line {
-              animation: fcLineDraw 1100ms cubic-bezier(0.22, 1, 0.36, 1) var(--fc-line-delay, 180ms) both;
+              transform: scaleY(1);
+              opacity: 1;
             }
 
             /* Modal Entrances */
             .fc-modal-backdrop {
-              animation: fcFadeIn 220ms ease-out both;
+              animation: fcFadeIn 200ms ease-out both;
             }
             .fc-modal-panel {
-              animation: fcModalIn 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+              animation: fcModalIn 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
             }
 
             /* Smooth horizontal progress bar fills across all panels */
             .panel div[style*='border-radius: 999px'] > div {
-              transition: width 880ms cubic-bezier(0.22, 1, 0.36, 1);
+              transition: width 760ms cubic-bezier(0.16, 1, 0.3, 1);
             }
 
-            /* Subtle executive hover lift on KPI cards */
-            .attr-kpi-grid-6 > div,
-            .cost-kpi-grid > div,
-            .opt6-kpi-grid > * {
-              transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
-                box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1),
-                border-color 260ms ease,
-                background 260ms ease;
-            }
-            .attr-kpi-grid-6 > div:hover,
-            .cost-kpi-grid > div:hover,
-            .opt6-kpi-grid > *:hover {
-              transform: translateY(-3px);
+            /* Executive hover lift once cards have settled */
+            .attr-kpi-grid-6 > div.fc-settled:hover,
+            .cost-kpi-grid > div.fc-settled:hover,
+            .opt6-kpi-grid > *.fc-settled:hover {
+              transform: translate3d(0, -3px, 0);
               box-shadow: 0 12px 26px rgba(0, 0, 0, 0.32);
             }
 
             @keyframes fcHeaderDrop {
               0% {
                 opacity: 0;
-                transform: translateY(-10px);
+                transform: translate3d(0, -8px, 0);
               }
               100% {
                 opacity: 1;
-                transform: none;
-              }
-            }
-            @keyframes fcCinematicReveal {
-              0% {
-                opacity: 0;
-                transform: translateY(24px) scale(0.986);
-              }
-              100% {
-                opacity: 1;
-                transform: none;
-              }
-            }
-            @keyframes fcRowSlide {
-              0% {
-                opacity: 0;
-                transform: translateY(12px);
-              }
-              100% {
-                opacity: 1;
-                transform: none;
+                transform: translate3d(0, 0, 0);
               }
             }
             @keyframes fcExpandIn {
               0% {
                 opacity: 0;
-                transform: translateY(-6px);
+                transform: translate3d(0, -6px, 0);
               }
               100% {
                 opacity: 1;
-                transform: none;
-              }
-            }
-            @keyframes fcBarGrow {
-              0% {
-                opacity: 0;
-                transform: scaleY(0);
-              }
-              100% {
-                opacity: 1;
-                transform: scaleY(1);
-              }
-            }
-            @keyframes fcLineDraw {
-              0% {
-                stroke-dasharray: var(--fc-path-len, 1000);
-                stroke-dashoffset: var(--fc-path-len, 1000);
-              }
-              99% {
-                stroke-dasharray: var(--fc-path-len, 1000);
-                stroke-dashoffset: 0;
-              }
-              100% {
-                stroke-dasharray: none;
-                stroke-dashoffset: 0;
+                transform: translate3d(0, 0, 0);
               }
             }
             @keyframes fcFadeIn {
@@ -11333,11 +11322,11 @@ export default function Dashboard({ unitKey = 'overall' }) {
             @keyframes fcModalIn {
               0% {
                 opacity: 0;
-                transform: translateY(18px) scale(0.975);
+                transform: translate3d(0, 14px, 0) scale(0.985);
               }
               100% {
                 opacity: 1;
-                transform: none;
+                transform: translate3d(0, 0, 0) scale(1);
               }
             }
             @keyframes fcUnderlineIn {
