@@ -10653,6 +10653,9 @@ function AttritionAnalyticsSection({
               </div>
             );
           })()}
+
+          {/* Row 3: Visual 4A (True Attrition Rate % Leaderboard) + Visual 4C (Salary Bracket + Active vs Exited Demographics) */}
+          <div className="attr-bottom-grid">
             {/* Visual 4A: True Attrition Rate % Leaderboard */}
             <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px', display: 'flex', flexDirection: 'column' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
