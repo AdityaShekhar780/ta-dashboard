@@ -10886,19 +10886,45 @@ export default function Dashboard({ unitKey = 'overall' }) {
       {({ currentUser, onSignOut }) => (
         <MotionShell deps={[mainSectionTab, activeUnit, Boolean(data)]}>
           <style jsx global>{`
-            :root {
+:root {
               color-scheme: dark;
-              --opt6-bg: #090d16;
-              --opt6-surface: #111827;
-              --opt6-surface-soft: rgba(17, 24, 39, 0.78);
+              --opt6-bg: #080d16;
+              --opt6-surface: #0f172a;
+              --opt6-surface-soft: rgba(15, 23, 42, 0.68);
               --opt6-border: rgba(148, 163, 184, 0.14);
               --opt6-border-strong: rgba(148, 163, 184, 0.28);
             }
-            html, body, .page {
+            html, body {
               background-color: var(--opt6-bg) !important;
               color: #f1f5f9 !important;
               font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
               -webkit-font-smoothing: antialiased;
+            }
+            .page {
+              position: relative;
+              min-height: 100vh;
+              background-color: var(--opt6-bg) !important;
+              color: #f1f5f9 !important;
+              overflow-x: clip;
+            }
+            /* Fixed Full-Page Option 1 Aurora Mesh (Zero Scroll Repaints) */
+            .page::before {
+              content: '';
+              position: fixed;
+              inset: 0;
+              z-index: 0;
+              pointer-events: none;
+              background:
+                radial-gradient(760px 440px at 12% 10%, rgba(16, 185, 129, 0.115), transparent 68%),
+                radial-gradient(640px 380px at 88% 6%, rgba(234, 179, 8, 0.08), transparent 66%),
+                radial-gradient(680px 460px at 86% 86%, rgba(234, 179, 8, 0.065), transparent 70%),
+                radial-gradient(620px 420px at 10% 82%, rgba(16, 185, 129, 0.06), transparent 72%),
+                linear-gradient(180deg, #090f1a 0%, #080c14 55%, #070b12 100%);
+            }
+            .page > header.top,
+            .page > main.wrap {
+              position: relative;
+              z-index: 1;
             }
             h1, h2, h3, h4, .n, td.n, th.n, .mono {
               font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
@@ -10918,7 +10944,7 @@ export default function Dashboard({ unitKey = 'overall' }) {
               }
             }
 
-            /* Unified Option 6 Panel & Section Header Polish (Applies to ALL Sections) */
+            /* Unified Translucent Glass Panels & Section Headers */
             .panel,
             section.panel,
             .figs > div {
@@ -10926,7 +10952,9 @@ export default function Dashboard({ unitKey = 'overall' }) {
               border: 1px solid var(--opt6-border) !important;
               border-radius: 14px !important;
               color: #f1f5f9 !important;
-              box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.05),
+                0 10px 30px rgba(0, 0, 0, 0.34);
             }
             .panel h2,
             section.panel h2,
@@ -10944,14 +10972,41 @@ export default function Dashboard({ unitKey = 'overall' }) {
               color: #eab308 !important;
             }
 
-            /* Top Header Bar (Option 6) */
+            /* Top Header Bar: Option 1 Aurora Glow + Option 2 Emerald-to-Gold Bottom Accent */
             header.top {
-              background: linear-gradient(180deg, rgba(15, 23, 42, 0.96) 0%, rgba(9, 13, 22, 0.92) 100%) !important;
-              border-top: 2px solid #eab308;
-              border-bottom: 1px solid var(--opt6-border) !important;
-              padding: 10px 0 14px !important;
-              margin-bottom: 16px !important;
+              position: relative;
+              background:
+                radial-gradient(560px 210px at 13% 76%, rgba(16, 185, 129, 0.17), transparent 72%),
+                radial-gradient(460px 180px at 88% 12%, rgba(234, 179, 8, 0.14), transparent 70%),
+                linear-gradient(180deg, rgba(13, 21, 37, 0.92) 0%, rgba(9, 14, 24, 0.86) 100%) !important;
+              border-top: none !important;
+              border-bottom: none !important;
+              padding: 10px 0 16px !important;
+              margin-bottom: 18px !important;
+              backdrop-filter: blur(12px);
+              -webkit-backdrop-filter: blur(12px);
+              box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
               animation: fcHeaderDrop 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+            }
+            header.top::after {
+              content: '';
+              position: absolute;
+              left: 0;
+              right: 0;
+              bottom: 0;
+              height: 2px;
+              pointer-events: none;
+              background: linear-gradient(
+                90deg,
+                rgba(16, 185, 129, 0.25) 0%,
+                #10b981 18%,
+                #34d399 44%,
+                #eab308 78%,
+                rgba(234, 179, 8, 0.35) 100%
+              );
+              box-shadow:
+                0 0 14px rgba(16, 185, 129, 0.28),
+                0 0 18px rgba(234, 179, 8, 0.22);
             }
             .opt6-utility-bar {
               display: flex;
@@ -10960,8 +11015,8 @@ export default function Dashboard({ unitKey = 'overall' }) {
               gap: 10px;
               flex-wrap: wrap;
               padding-bottom: 10px;
-              margin-bottom: 10px;
-              border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+              margin-bottom: 12px;
+              border-bottom: 1px solid rgba(148, 163, 184, 0.12);
             }
             .opt6-header-main {
               display: flex;
@@ -10969,6 +11024,8 @@ export default function Dashboard({ unitKey = 'overall' }) {
               justify-content: space-between;
               gap: 16px;
               flex-wrap: wrap;
+              border-top: none !important;
+              padding-top: 2px !important;
             }
             .opt6-brand-stack {
               display: flex;
@@ -10999,16 +11056,17 @@ export default function Dashboard({ unitKey = 'overall' }) {
             }
 
             /* Option 2: Dual-Brand Lockup in Title Bar */
-            .opt6-brand-lockup {
-              display: inline-flex;
-              align-items: center;
-              gap: 12px;
-              padding: 5px 12px;
-              border-radius: 9px;
-              background: rgba(255, 255, 255, 0.035);
-              border: 1px solid var(--opt6-border);
-              margin-right: 4px;
-            }
+.opt6-brand-lockup {
+           display: inline-flex;
+           align-items: center;
+           gap: 12px;
+           padding: 5px 12px;
+           border-radius: 9px;
+           background: rgba(15, 23, 42, 0.62);
+           border: 1px solid rgba(148, 163, 184, 0.18);
+           box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+           margin-right: 4px;
+         }
             .opt6-brand-item {
               display: inline-flex;
               align-items: center;
@@ -11076,17 +11134,19 @@ export default function Dashboard({ unitKey = 'overall' }) {
             }
 
             /* Compact Header Conversion Ticker Shell */
-            .opt6-ticker-shell {
-              display: inline-flex;
-              align-items: center;
-              flex-wrap: wrap;
-              gap: 2px;
-              padding: 4px 6px;
-              border-radius: 11px;
-              background: rgba(15, 23, 42, 0.88);
-              border: 1px solid var(--opt6-border-strong);
-              box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
-            }
+.opt6-ticker-shell {
+           display: inline-flex;
+           align-items: center;
+           flex-wrap: wrap;
+           gap: 2px;
+           padding: 4px 6px;
+           border-radius: 11px;
+           background: rgba(15, 23, 42, 0.72);
+           border: 1px solid var(--opt6-border-strong);
+           box-shadow:
+             inset 0 1px 0 rgba(255, 255, 255, 0.07),
+             0 6px 20px rgba(0, 0, 0, 0.28);
+         }
             .opt6-ticker-badge {
               display: flex;
               flex-direction: column;
@@ -11440,18 +11500,21 @@ export default function Dashboard({ unitKey = 'overall' }) {
                 display: none;
               }
             }
-            .opt6-kpi-card {
-              background: var(--opt6-surface-soft);
-              border: 1px solid var(--opt6-border);
-              border-top: 2px solid rgba(148, 163, 184, 0.32);
-              border-radius: 12px;
-              padding: 13px 15px;
-              display: flex;
-              flex-direction: column;
-              justify-content: space-between;
-              gap: 6px;
-              min-height: 92px;
-            }
+.opt6-kpi-card {
+           background: var(--opt6-surface-soft);
+           border: 1px solid var(--opt6-border);
+           border-top: 2px solid rgba(148, 163, 184, 0.32);
+           border-radius: 12px;
+           padding: 13px 15px;
+           display: flex;
+           flex-direction: column;
+           justify-content: space-between;
+           gap: 6px;
+           min-height: 92px;
+           box-shadow:
+             inset 0 1px 0 rgba(255, 255, 255, 0.05),
+             0 6px 20px rgba(0, 0, 0, 0.24);
+         }
             .opt6-kpi-card.clickable {
               cursor: pointer;
             }
@@ -11506,12 +11569,12 @@ export default function Dashboard({ unitKey = 'overall' }) {
             table.bu-table {
               width: 100% !important;
             }
-            table.bu-table,
-            table.jobs {
-              background-color: #0d1424 !important;
-              color: #f1f5f9 !important;
-              border-collapse: collapse;
-            }
+table.bu-table,
+         table.jobs {
+           background-color: rgba(13, 20, 36, 0.76) !important;
+           color: #f1f5f9 !important;
+           border-collapse: collapse;
+         }
             table.bu-table td,
             table.jobs td {
               border-bottom-color: rgba(148, 163, 184, 0.08) !important;
