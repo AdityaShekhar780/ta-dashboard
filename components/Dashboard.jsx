@@ -9114,128 +9114,6 @@ function mergeFunnelAnalytics(muFa = {}, tetrFa = {}) {
   };
 }
 
-/* ---------- Option 2: Dual-Brand Lockup (Masters' Union | TETR) ---------- */
-
-function DualBrandLockup({ activeUnit = 'overall' }) {
-  const [muImgError, setMuImgError] = useState(false);
-  const [tetrImgError, setTetrImgError] = useState(false);
-
-  const muDimmed = activeUnit === 'tetr';
-  const tetrDimmed = activeUnit === 'mu';
-
-  return (
-    <div
-      className="opt6-brand-lockup"
-      aria-label="Masters' Union and TETR"
-      style={{ display: 'inline-flex', alignItems: 'center', gap: '12px', flexShrink: 0 }}
-    >
-      {/* Masters' Union Brand Mark */}
-      <div
-        className="opt6-brand-item"
-        style={{
-          opacity: muDimmed ? 0.45 : 1,
-          transition: 'opacity 0.16s ease',
-          display: 'inline-flex',
-          alignItems: 'center',
-        }}
-        title="Masters' Union"
-      >
-        {!muImgError ? (
-          <img
-            src="/logos/mu-logo.png"
-            alt="Masters' Union"
-            onError={() => setMuImgError(true)}
-            style={{
-              height: '32px',
-              width: 'auto',
-              objectFit: 'contain',
-              display: 'block',
-              mixBlendMode: 'screen',
-            }}
-          />
-        ) : (
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path
-                d="M4 17.5L9.5 6.5L12 13L16.5 6.5L20 17.5"
-                stroke="#f8fafc"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.02 }}>
-              <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.02em' }}>
-                masters’
-              </span>
-              <span style={{ fontSize: '12.5px', fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.02em' }}>
-                union
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <span className="opt6-brand-sep" aria-hidden="true" />
-
-      {/* TETR Brand Mark */}
-      <div
-        className="opt6-brand-item"
-        style={{
-          opacity: tetrDimmed ? 0.45 : 1,
-          transition: 'opacity 0.16s ease',
-          display: 'inline-flex',
-          alignItems: 'center',
-        }}
-        title="TETR College of Business"
-      >
-        {!tetrImgError ? (
-          <img
-            src="/logos/tetr-logo.png"
-            alt="TETR"
-            onError={() => setTetrImgError(true)}
-            style={{
-              height: '30px',
-              width: 'auto',
-              objectFit: 'contain',
-              display: 'block',
-              borderRadius: '4px',
-            }}
-          />
-        ) : (
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}>
-            <span
-              style={{
-                width: '22px',
-                height: '22px',
-                borderRadius: '5px',
-                background: '#059669',
-                border: '1px solid rgba(16, 185, 129, 0.6)',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#090d16',
-                fontWeight: 900,
-                fontSize: '14px',
-                lineHeight: 1,
-              }}
-            >
-              T
-            </span>
-            <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.05 }}>
-              <span style={{ fontSize: '12px', fontWeight: 800, color: '#f8fafc', letterSpacing: '0.04em' }}>
-                TETR
-              </span>
-              <span style={{ fontSize: '8.5px', fontWeight: 600, color: '#94a3b8', letterSpacing: '0.02em' }}>
-                College of Business
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
 /* ---------- Attrition & Retention Analytics Section ---------- */
 
 const SALARY_BRACKETS = [
@@ -9257,6 +9135,14 @@ const TENURE_BUCKETS = [
 ];
 
 const AGE_BAND_ORDER = ['<25', '25-30', '31-35', '36-40', '40+', 'Unknown'];
+
+const MANAGER_BAND_ORDER = ['L1', 'L2', 'L3'];
+
+const MANAGER_BAND_LABELS = {
+  L1: 'L1 · Leadership',
+  L2: 'L2 · Heads & Sr. Mgrs',
+  L3: 'L3 · Team Leads & Mgrs',
+};
 
 function formatMonthLong(ym) {
   const m = /^(\d{4})-(\d{2})$/.exec(String(ym || ''));
@@ -9307,11 +9193,12 @@ function AttritionAnalyticsSection({
   const [periodMode, setPeriodMode] = useState('fy26_27'); // 'fy26_27' | 'fy25_26' | 'all_from_jun25'
   const [buFilter, setBuFilter] = useState(selectedBu || 'all');
   const [deptFilter, setDeptFilter] = useState('all');
+  const [managerBandFilter, setManagerBandFilter] = useState('all');
   const [managerFilter, setManagerFilter] = useState('all');
   const [empTypeFilter, setEmpTypeFilter] = useState('all');
   const [salaryFilter, setSalaryFilter] = useState('all');
 
-  const [rateTab, setRateTab] = useState('department'); // 'department' | 'businessUnit' | 'manager' | 'band'
+  const [rateTab, setRateTab] = useState('department'); // 'department' | 'businessUnit' | 'manager' | 'managerBand' | 'band'
   const [rateSort, setRateSort] = useState('rate'); // 'rate' | 'exits'
   const [demoTab, setDemoTab] = useState('age'); // 'age' | 'gender' | 'location'
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState(null);
@@ -9336,35 +9223,50 @@ function AttritionAnalyticsSection({
     });
   }, [allRecords, unitKey]);
 
-  // Dynamic cascading dropdown options
+  // Dynamic cascading dropdown options (BU -> Dept -> Manager Band -> Manager)
   const filterOptions = useMemo(() => {
     const bus = new Set();
     const depts = new Set();
+    const managerBands = new Set();
     const managers = new Set();
     const empTypes = new Set();
     let hasSalaryData = false;
+    let hasManagerBandData = false;
 
     unitRecords.forEach((r) => {
+      const mBand = String(r.managerBand || '').trim().toUpperCase();
       if (r.businessUnit && r.businessUnit !== 'Other') bus.add(r.businessUnit);
       if (r.empType && r.empType !== 'Unspecified') empTypes.add(r.empType);
       if (r.salaryBracket) hasSalaryData = true;
+      if (mBand) hasManagerBandData = true;
 
       if (buFilter === 'all' || r.businessUnit === buFilter) {
         if (r.department && r.department !== 'Unspecified') depts.add(r.department);
         if (deptFilter === 'all' || r.department === deptFilter) {
-          if (r.directManager && r.directManager !== 'Unassigned') managers.add(r.directManager);
+          if (mBand) managerBands.add(mBand);
+          if (managerBandFilter === 'all' || mBand === managerBandFilter) {
+            if (r.directManager && r.directManager !== 'Unassigned') managers.add(r.directManager);
+          }
         }
       }
     });
 
+    const sortedManagerBands = MANAGER_BAND_ORDER.filter((b) => managerBands.has(b)).concat(
+      Array.from(managerBands)
+        .filter((b) => !MANAGER_BAND_ORDER.includes(b))
+        .sort((a, b) => a.localeCompare(b))
+    );
+
     return {
       bus: Array.from(bus).sort((a, b) => a.localeCompare(b)),
       depts: Array.from(depts).sort((a, b) => a.localeCompare(b)),
+      managerBands: sortedManagerBands,
       managers: Array.from(managers).sort((a, b) => a.localeCompare(b)),
       empTypes: Array.from(empTypes).sort((a, b) => a.localeCompare(b)),
       hasSalaryData,
+      hasManagerBandData,
     };
-  }, [unitRecords, buFilter, deptFilter]);
+  }, [unitRecords, buFilter, deptFilter, managerBandFilter]);
 
   useEffect(() => {
     if (buFilter !== 'all' && !filterOptions.bus.includes(buFilter)) setBuFilter('all');
@@ -9375,7 +9277,15 @@ function AttritionAnalyticsSection({
   }, [deptFilter, filterOptions.depts]);
 
   useEffect(() => {
-    if (managerFilter !== 'all' && !filterOptions.managers.includes(managerFilter)) setManagerFilter('all');
+    if (managerBandFilter !== 'all' && !filterOptions.managerBands.includes(managerBandFilter)) {
+      setManagerBandFilter('all');
+    }
+  }, [managerBandFilter, filterOptions.managerBands]);
+
+  useEffect(() => {
+    if (managerFilter !== 'all' && !filterOptions.managers.includes(managerFilter)) {
+      setManagerFilter('all');
+    }
   }, [managerFilter, filterOptions.managers]);
 
   // Filtered full employee roster (Active + Exited)
@@ -9383,12 +9293,16 @@ function AttritionAnalyticsSection({
     return unitRecords.filter((r) => {
       if (buFilter !== 'all' && r.businessUnit !== buFilter) return false;
       if (deptFilter !== 'all' && r.department !== deptFilter) return false;
+      if (managerBandFilter !== 'all') {
+        const mBand = String(r.managerBand || '').trim().toUpperCase();
+        if (mBand !== managerBandFilter) return false;
+      }
       if (managerFilter !== 'all' && r.directManager !== managerFilter) return false;
       if (empTypeFilter !== 'all' && r.empType !== empTypeFilter) return false;
       if (salaryFilter !== 'all' && r.salaryBracket !== salaryFilter) return false;
       return true;
     });
-  }, [unitRecords, buFilter, deptFilter, managerFilter, empTypeFilter, salaryFilter]);
+  }, [unitRecords, buFilter, deptFilter, managerBandFilter, managerFilter, empTypeFilter, salaryFilter]);
 
   const todayYm = useMemo(() => todayIST().slice(0, 7), []);
 
@@ -9407,7 +9321,7 @@ function AttritionAnalyticsSection({
 
   const activeMonthSet = useMemo(() => new Set(activeMonths), [activeMonths]);
 
- // Visual 3 & Core Engine: Monthly Headcount & Attrition Rate Matrix
+  // Visual 3 & Core Engine: Monthly Headcount & Attrition Rate Matrix
   const monthlyMatrix = useMemo(() => {
     const makeBracketMap = () =>
       SALARY_BRACKETS.reduce((acc, b) => {
@@ -9598,7 +9512,7 @@ function AttritionAnalyticsSection({
       };
     });
 
-const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
+    const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
     const ytdClosing = rows.length > 0 ? rows[rows.length - 1].closingHc : 0;
     const ytdAvgHc = rows.length > 0 ? sumAvgHc / rows.length : 0;
     const validAttrRows = rows.filter((r) => r.avgHc > 0);
@@ -9740,7 +9654,7 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
     });
   }, [periodExits]);
 
-  // Visual 4A: True Attrition Rate % Leaderboard (Dept / BU / Manager / Band)
+  // Visual 4A: True Attrition Rate % Leaderboard (Dept / BU / Manager / Mgr Band / Band)
   const attritionRateLeaderboard = useMemo(() => {
     const startYm = activeMonths[0] || '';
     const map = {};
@@ -9749,6 +9663,10 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
       if (rateTab === 'department') return r.department || 'Unspecified';
       if (rateTab === 'businessUnit') return r.businessUnit || 'Other';
       if (rateTab === 'manager') return r.directManager || 'Unassigned';
+      if (rateTab === 'managerBand') {
+        const mb = String(r.managerBand || '').trim().toUpperCase();
+        return mb ? (MANAGER_BAND_LABELS[mb] || mb) : 'Unassigned';
+      }
       return r.band && r.band !== '—'
         ? `${r.band}${r.jobLevel && r.jobLevel !== '—' ? ` · ${r.jobLevel}` : ''}`
         : (r.jobLevel && r.jobLevel !== '—' ? r.jobLevel : 'Unspecified');
@@ -9855,6 +9773,7 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
   const hasLocalFilter =
     buFilter !== (selectedBu || 'all') ||
     deptFilter !== 'all' ||
+    managerBandFilter !== 'all' ||
     managerFilter !== 'all' ||
     empTypeFilter !== 'all' ||
     salaryFilter !== 'all';
@@ -9981,7 +9900,7 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
         }
       `}</style>
 
-      {/* Header & Specified Filters (BU, Department, Manager, Employee Type, Period) */}
+      {/* Header & Specified Filters (BU, Department, Manager Band, Manager, Employee Type, Period) */}
       <div
         style={{
           display: 'flex',
@@ -10002,6 +9921,7 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
           <p className="muted" style={{ margin: '4px 0 0', fontSize: '12.5px' }}>
             {buFilter === 'all' ? 'All Business Units' : buFilter}
             {deptFilter !== 'all' ? ` · ${deptFilter}` : ''}
+            {managerBandFilter !== 'all' ? ` · Mgr Band: ${managerBandFilter}` : ''}
             {managerFilter !== 'all' ? ` · Mgr: ${managerFilter}` : ''}
             {empTypeFilter !== 'all' ? ` · ${empTypeFilter}` : ''} · {periodLabel}
           </p>
@@ -10013,6 +9933,7 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
             onChange={(e) => {
               setBuFilter(e.target.value);
               setDeptFilter('all');
+              setManagerBandFilter('all');
               setManagerFilter('all');
             }}
             aria-label="Filter by Business Unit"
@@ -10028,6 +9949,7 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
             value={deptFilter}
             onChange={(e) => {
               setDeptFilter(e.target.value);
+              setManagerBandFilter('all');
               setManagerFilter('all');
             }}
             aria-label="Filter by Department"
@@ -10040,12 +9962,44 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
           </select>
 
           <select
+            value={managerBandFilter}
+            onChange={(e) => {
+              setManagerBandFilter(e.target.value);
+              setManagerFilter('all');
+            }}
+            aria-label="Filter by Manager Band"
+            style={{
+              ...selectStyle,
+              border:
+                managerBandFilter !== 'all'
+                  ? '1px solid rgba(16, 185, 129, 0.7)'
+                  : selectStyle.border,
+              background:
+                managerBandFilter !== 'all'
+                  ? 'rgba(16, 185, 129, 0.14)'
+                  : selectStyle.background,
+              color: managerBandFilter !== 'all' ? '#6ee7b7' : selectStyle.color,
+            }}
+          >
+            <option value="all" style={{ background: '#0f172a', color: '#fff' }}>
+              Manager Band: All
+            </option>
+            {filterOptions.managerBands.map((band) => (
+              <option key={band} value={band} style={{ background: '#0f172a', color: '#fff' }}>
+                {MANAGER_BAND_LABELS[band] || band}
+              </option>
+            ))}
+          </select>
+
+          <select
             value={managerFilter}
             onChange={(e) => setManagerFilter(e.target.value)}
             aria-label="Filter by Manager"
             style={selectStyle}
           >
-            <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Manager: All</option>
+            <option value="all" style={{ background: '#0f172a', color: '#fff' }}>
+              {managerBandFilter !== 'all' ? `${managerBandFilter} Manager: All` : 'Manager: All'}
+            </option>
             {filterOptions.managers.map((m) => (
               <option key={m} value={m} style={{ background: '#0f172a', color: '#fff' }}>{m}</option>
             ))}
@@ -10103,6 +10057,7 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
               onClick={() => {
                 setBuFilter(selectedBu || 'all');
                 setDeptFilter('all');
+                setManagerBandFilter('all');
                 setManagerFilter('all');
                 setEmpTypeFilter('all');
                 setSalaryFilter('all');
@@ -10240,7 +10195,7 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
                 <div>
                   <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>MoM Joinings vs. Exits &amp; Resignations</h3>
                   <span style={{ fontSize: '11.5px', color: mutedColor }}>
-                    Synced with active BU, Department, Manager &amp; Employee Type filters
+                    Synced with active BU, Department, Manager Band, Manager &amp; Employee Type filters
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '11.5px', fontWeight: 600 }}>
@@ -10394,7 +10349,7 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
             </div>
           </div>
 
-{/* Row 2: Visual 3 — Monthly Headcount & Attrition Rate Matrix */}
+          {/* Row 2: Visual 3 — Monthly Headcount & Attrition Rate Matrix */}
           {(() => {
             const salaryField =
               matrixSalaryMode === 'closing'
@@ -10684,6 +10639,7 @@ const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
                       { id: 'department', label: 'Dept' },
                       { id: 'businessUnit', label: 'BU' },
                       { id: 'manager', label: 'Manager' },
+                      { id: 'managerBand', label: 'Mgr Band' },
                       { id: 'band', label: 'Band' },
                     ].map((t) => (
                       <button
