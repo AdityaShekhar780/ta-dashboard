@@ -455,59 +455,66 @@ function useFluidCinematicMotion(containerRef, deps = []) {
       },
       {
         threshold: 0,
-        rootMargin: '0px 0px -18px 0px',
+        rootMargin: '80px 0px 80px 0px',
       }
     );
 
     const registerElements = () => {
       const nodes = root.querySelectorAll(REVEAL_SELECTORS);
+      const viewportLimit = window.innerHeight + 80;
+
       nodes.forEach((el) => {
-        if (el.dataset.fcState) return;
+        if (el.dataset.fcState === 'done') return;
+
         // Skip motion inside screenshot-compact Daily Report view
         if (el.closest('[data-screenshot-mode="true"]')) {
-          el.dataset.fcState = 'done';
+          revealNode(el);
           return;
         }
-        el.dataset.fcState = 'armed';
 
-        const parent = el.parentElement;
-        const isRow = el.tagName === 'TR';
-        let siblingIdx = 0;
-        if (parent) {
-          siblingIdx = Math.max(0, Array.from(parent.children).indexOf(el));
+        // Only compute stagger & arm once, but always re-check/observe if still 'armed'
+        if (el.dataset.fcState !== 'armed') {
+          el.dataset.fcState = 'armed';
+
+          const parent = el.parentElement;
+          const isRow = el.tagName === 'TR';
+          let siblingIdx = 0;
+          if (parent) {
+            siblingIdx = Math.max(0, Array.from(parent.children).indexOf(el));
+          }
+
+          const delayMs = isRow
+            ? Math.min(siblingIdx, 14) * 34
+            : Math.min(siblingIdx, 6) * 72;
+
+          el.style.setProperty('--fc-delay', `${delayMs}ms`);
+          el.classList.add(isRow ? 'fc-row' : 'fc-block', 'fc-pending');
+
+          // Arm SVG bars inside this block
+          el.querySelectorAll('svg rect[rx="3"], svg rect[rx="5"]').forEach((bar, idx) => {
+            if (bar.dataset.fcBarArmed) return;
+            bar.dataset.fcBarArmed = '1';
+            bar.style.setProperty('--fc-bar-delay', `${120 + Math.min(idx, 18) * 30}ms`);
+            bar.classList.add('fc-svg-bar');
+          });
+
+          // Arm solid SVG trend lines (skip dashed paths so dashes stay intact)
+          el.querySelectorAll('svg polyline, svg path[fill="none"]:not([stroke-dasharray])').forEach((line, idx) => {
+            if (line.dataset.fcLineArmed) return;
+            if (typeof line.getTotalLength !== 'function') return;
+            try {
+              const len = Math.ceil(line.getTotalLength());
+              if (!len || len < 24) return;
+              line.dataset.fcLineArmed = '1';
+              line.style.setProperty('--fc-path-len', String(len));
+              line.style.setProperty('--fc-line-delay', `${180 + Math.min(idx, 6) * 90}ms`);
+              line.classList.add('fc-svg-line');
+            } catch {}
+          });
         }
 
-        const delayMs = isRow
-          ? Math.min(siblingIdx, 14) * 34
-          : Math.min(siblingIdx, 6) * 72;
-
-        el.style.setProperty('--fc-delay', `${delayMs}ms`);
-        el.classList.add(isRow ? 'fc-row' : 'fc-block', 'fc-pending');
-
-        // Arm SVG bars inside this block
-        el.querySelectorAll('svg rect[rx="3"], svg rect[rx="5"]').forEach((bar, idx) => {
-          if (bar.dataset.fcBarArmed) return;
-          bar.dataset.fcBarArmed = '1';
-          bar.style.setProperty('--fc-bar-delay', `${120 + Math.min(idx, 18) * 30}ms`);
-          bar.classList.add('fc-svg-bar');
-        });
-
-        // Arm solid SVG trend lines (skip dashed paths so dashes stay intact)
-        el.querySelectorAll('svg polyline, svg path[fill="none"]:not([stroke-dasharray])').forEach((line, idx) => {
-          if (line.dataset.fcLineArmed) return;
-          if (typeof line.getTotalLength !== 'function') return;
-          try {
-            const len = Math.ceil(line.getTotalLength());
-            if (!len || len < 24) return;
-            line.dataset.fcLineArmed = '1';
-            line.style.setProperty('--fc-path-len', String(len));
-            line.style.setProperty('--fc-line-delay', `${180 + Math.min(idx, 6) * 90}ms`);
-            line.classList.add('fc-svg-line');
-          } catch {}
-        });
-
         const rect = el.getBoundingClientRect();
-        if (rect.top < window.innerHeight * 0.98 && rect.bottom > 0) {
+        if (rect.top < viewportLimit) {
           requestAnimationFrame(() => revealNode(el));
         } else {
           observer.observe(el);
@@ -522,9 +529,24 @@ function useFluidCinematicMotion(containerRef, deps = []) {
     });
     mutObserver.observe(root, { childList: true, subtree: true });
 
+    const onScrollCheck = () => {
+      const armed = root.querySelectorAll('[data-fc-state="armed"]');
+      if (!armed.length) return;
+      const limit = window.innerHeight + 80;
+      armed.forEach((el) => {
+        if (el.getBoundingClientRect().top < limit) {
+          revealNode(el);
+          observer.unobserve(el);
+        }
+      });
+    };
+
+    window.addEventListener('scroll', onScrollCheck, { passive: true });
+
     return () => {
       observer.disconnect();
       mutObserver.disconnect();
+      window.removeEventListener('scroll', onScrollCheck);
     };
   }, deps);
 }
