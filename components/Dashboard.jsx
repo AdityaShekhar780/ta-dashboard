@@ -8988,12 +8988,25 @@ function formatHcNum(val) {
   return Number.isInteger(n) ? fmt(n) : n.toFixed(1);
 }
 
-function getMonthlyAttrHeatStyle(pct) {
-  if (pct <= 0) return { bg: 'rgba(16, 185, 129, 0.14)', color: '#6ee7b7' };
-  if (pct <= 4.0) return { bg: 'rgba(16, 185, 129, 0.22)', color: '#6ee7b7' };
-  if (pct <= 6.0) return { bg: 'rgba(234, 179, 8, 0.22)', color: '#fde047' };
-  if (pct <= 7.5) return { bg: 'rgba(249, 115, 22, 0.24)', color: '#fdba74' };
-  return { bg: 'rgba(239, 68, 68, 0.28)', color: '#fca5a5' };
+function getMonthlyAttrHeatStyle(pct, minPct, maxPct) {
+  if (!Number.isFinite(pct) || maxPct <= 0) {
+    return { bg: 'rgba(16, 185, 129, 0.14)', color: '#6ee7b7' };
+  }
+  if (maxPct <= minPct) {
+    return { bg: 'rgba(234, 179, 8, 0.22)', color: '#fde047' };
+  }
+
+  const t = Math.max(0, Math.min(1, (pct - minPct) / (maxPct - minPct)));
+  // Smooth Green (145°) -> Amber-Yellow (45°) -> Red (0°) scale
+  const hue = Math.round(
+    t <= 0.5 ? 145 - (t / 0.5) * 100 : 45 - ((t - 0.5) / 0.5) * 45
+  );
+  const alpha = (0.18 + t * 0.14).toFixed(2);
+
+  return {
+    bg: `hsla(${hue}, 78%, 45%, ${alpha})`,
+    color: `hsl(${hue}, 88%, 74%)`,
+  };
 }
 
 function getAnnualisedHeatStyle(pct) {
@@ -10032,25 +10045,29 @@ function AttritionAnalyticsSection({
                     <th style={{ paddingRight: '18px' }}>Attrition %</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {monthlyMatrix.rows.map((row) => {
-                    const attrHeat = getMonthlyAttrHeatStyle(row.attritionPct);
-                    return (
-                      <tr key={row.month}>
-                        <td style={{ paddingLeft: '18px', fontWeight: 600, color: '#f8fafc' }}>{row.longLabel}</td>
-                        <td>{fmt(row.openingHc)}</td>
-                        <td style={{ color: '#38bdf8', fontWeight: 600 }}>{fmt(row.joiners)}</td>
-                        <td style={{ color: row.exits > 0 ? '#fca5a5' : mutedColor, fontWeight: 600 }}>{fmt(row.exits)}</td>
-                        <td style={{ fontWeight: 600 }}>{fmt(row.closingHc)}</td>
-                        <td style={{ color: mutedColor }}>{formatHcNum(row.avgHc)}</td>
-                        <td style={{ paddingRight: '18px', background: attrHeat.bg, color: attrHeat.color, fontWeight: 700 }}>
-                          {row.attritionPct.toFixed(1)}%
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-                <tfoot>
+<tbody>
+                  {(() => {
+                    const attrVals = monthlyMatrix.rows.map((r) => r.attritionPct);
+                    const minAttr = attrVals.length > 0 ? Math.min(...attrVals) : 0;
+                    const maxAttr = attrVals.length > 0 ? Math.max(...attrVals) : 0;
+                    return monthlyMatrix.rows.map((row) => {
+                      const attrHeat = getMonthlyAttrHeatStyle(row.attritionPct, minAttr, maxAttr);
+                      return (
+                        <tr key={row.month}>
+                          <td style={{ paddingLeft: '18px', fontWeight: 600, color: '#f8fafc' }}>{row.longLabel}</td>
+                          <td>{fmt(row.openingHc)}</td>
+                          <td style={{ color: '#38bdf8', fontWeight: 600 }}>{fmt(row.joiners)}</td>
+                          <td style={{ color: row.exits > 0 ? '#fca5a5' : mutedColor, fontWeight: 600 }}>{fmt(row.exits)}</td>
+                          <td style={{ fontWeight: 600 }}>{fmt(row.closingHc)}</td>
+                          <td style={{ color: mutedColor }}>{formatHcNum(row.avgHc)}</td>
+                          <td style={{ paddingRight: '18px', background: attrHeat.bg, color: attrHeat.color, fontWeight: 700 }}>
+                            {row.attritionPct.toFixed(1)}%
+                          </td>
+                        </tr>
+                      );
+                    });
+                  })()}
+                </tbody>                <tfoot>
                   <tr style={{ background: 'rgba(30, 41, 59, 0.85)', fontWeight: 800, borderTop: `1.5px solid ${borderColor}` }}>
                     <td style={{ paddingLeft: '18px', color: '#f8fafc' }}>YTD</td>
                     <td>{fmt(monthlyMatrix.ytd.openingHc)}</td>
