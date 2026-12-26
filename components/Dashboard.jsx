@@ -9315,6 +9315,7 @@ function AttritionAnalyticsSection({
   const [rateSort, setRateSort] = useState('rate'); // 'rate' | 'exits'
   const [demoTab, setDemoTab] = useState('age'); // 'age' | 'gender' | 'location'
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState(null);
+  const [matrixSalaryMode, setMatrixSalaryMode] = useState('exits'); // 'exits' | 'closing' | 'joiners'
 
   // Sync inline BU dropdown when top BU pill changes
   useEffect(() => {
@@ -9406,8 +9407,32 @@ function AttritionAnalyticsSection({
 
   const activeMonthSet = useMemo(() => new Set(activeMonths), [activeMonths]);
 
-  // Visual 3 & Core Engine: Monthly Headcount & Attrition Rate Matrix
+ // Visual 3 & Core Engine: Monthly Headcount & Attrition Rate Matrix
   const monthlyMatrix = useMemo(() => {
+    const makeBracketMap = () =>
+      SALARY_BRACKETS.reduce((acc, b) => {
+        acc[b] = 0;
+        return acc;
+      }, {});
+
+    const bracketLookup = {};
+    const normBracketKey = (str) =>
+      String(str || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[–—]/g, '-')
+        .replace(/\s*-\s*/g, '-')
+        .replace(/\s+/g, ' ');
+
+    SALARY_BRACKETS.forEach((b) => {
+      bracketLookup[normBracketKey(b)] = b;
+    });
+
+    const resolveSalaryBracket = (raw) => {
+      if (!raw || raw === '—' || raw === '-') return null;
+      return bracketLookup[normBracketKey(raw)] || null;
+    };
+
     if (activeMonths.length === 0) {
       return {
         rows: [],
@@ -9425,6 +9450,10 @@ function AttritionAnalyticsSection({
           annualisedPct: 0,
           annVolPct: 0,
           annInvolPct: 0,
+          salaryExits: makeBracketMap(),
+          salaryJoiners: makeBracketMap(),
+          salaryClosing: makeBracketMap(),
+          untaggedSalary: { exits: 0, joiners: 0, closing: 0 },
         },
       };
     }
@@ -9433,13 +9462,8 @@ function AttritionAnalyticsSection({
 
     // Opening HC at start of first month: joined before startYm (or blank DOJ) AND not exited before startYm
     let runningHc = 0;
-    filteredRoster.forEach((r) => {
-      const joinedBefore = !r.dojYm || r.dojYm < startYm;
-      const exitedBefore = Boolean(r.isExited && r.exitYm && r.exitYm < startYm);
-      if (joinedBefore && !exitedBefore) {
-        runningHc++;
-      }
-    });
+    const runningSalaryHc = makeBracketMap();
+    let untaggedRunning = 0;
 
     const joinersByYm = {};
     const exitsByYm = {};
@@ -9447,18 +9471,46 @@ function AttritionAnalyticsSection({
     const involByYm = {};
     const resByYm = {};
 
+    const joinersBySalary = {};
+    const exitsBySalary = {};
+    const untaggedJoinersByYm = {};
+    const untaggedExitsByYm = {};
+
+    activeMonths.forEach((ym) => {
+      joinersBySalary[ym] = makeBracketMap();
+      exitsBySalary[ym] = makeBracketMap();
+      untaggedJoinersByYm[ym] = 0;
+      untaggedExitsByYm[ym] = 0;
+    });
+
     filteredRoster.forEach((r) => {
+      const bracket = resolveSalaryBracket(r.salaryBracket);
+      const joinedBefore = !r.dojYm || r.dojYm < startYm;
+      const exitedBefore = Boolean(r.isExited && r.exitYm && r.exitYm < startYm);
+      if (joinedBefore && !exitedBefore) {
+        runningHc++;
+        if (bracket) runningSalaryHc[bracket]++;
+        else untaggedRunning++;
+      }
+
       if (r.dojYm && activeMonthSet.has(r.dojYm)) {
         joinersByYm[r.dojYm] = (joinersByYm[r.dojYm] || 0) + 1;
+        if (bracket) joinersBySalary[r.dojYm][bracket]++;
+        else untaggedJoinersByYm[r.dojYm]++;
       }
+
       if (r.isExited && r.exitYm && activeMonthSet.has(r.exitYm)) {
         exitsByYm[r.exitYm] = (exitsByYm[r.exitYm] || 0) + 1;
+        if (bracket) exitsBySalary[r.exitYm][bracket]++;
+        else untaggedExitsByYm[r.exitYm]++;
+
         if (r.exitType === 'Involuntary') {
           involByYm[r.exitYm] = (involByYm[r.exitYm] || 0) + 1;
         } else {
           volByYm[r.exitYm] = (volByYm[r.exitYm] || 0) + 1;
         }
       }
+
       if (r.dorYm && activeMonthSet.has(r.dorYm)) {
         resByYm[r.dorYm] = (resByYm[r.dorYm] || 0) + 1;
       }
@@ -9470,6 +9522,11 @@ function AttritionAnalyticsSection({
     let totalJoiners = 0;
     let sumAvgHc = 0;
 
+    const ytdSalaryExits = makeBracketMap();
+    const ytdSalaryJoiners = makeBracketMap();
+    let ytdUntaggedExits = 0;
+    let ytdUntaggedJoiners = 0;
+
     const rows = activeMonths.map((ym, idx) => {
       const openingHc = runningHc;
       const joiners = joinersByYm[ym] || 0;
@@ -9479,6 +9536,27 @@ function AttritionAnalyticsSection({
       const resignations = resByYm[ym] || 0;
       const closingHc = Math.max(0, openingHc + joiners - exits);
       const avgHc = (openingHc + closingHc) / 2;
+
+      const rowSalaryJoiners = joinersBySalary[ym];
+      const rowSalaryExits = exitsBySalary[ym];
+      const rowSalaryClosing = makeBracketMap();
+
+      SALARY_BRACKETS.forEach((b) => {
+        ytdSalaryJoiners[b] += rowSalaryJoiners[b] || 0;
+        ytdSalaryExits[b] += rowSalaryExits[b] || 0;
+        runningSalaryHc[b] = Math.max(
+          0,
+          runningSalaryHc[b] + (rowSalaryJoiners[b] || 0) - (rowSalaryExits[b] || 0)
+        );
+        rowSalaryClosing[b] = runningSalaryHc[b];
+      });
+
+      ytdUntaggedJoiners += untaggedJoinersByYm[ym] || 0;
+      ytdUntaggedExits += untaggedExitsByYm[ym] || 0;
+      untaggedRunning = Math.max(
+        0,
+        untaggedRunning + (untaggedJoinersByYm[ym] || 0) - (untaggedExitsByYm[ym] || 0)
+      );
 
       runningHc = closingHc;
       totalJoiners += joiners;
@@ -9514,6 +9592,9 @@ function AttritionAnalyticsSection({
         annualisedPct,
         annVolPct,
         annInvolPct,
+        salaryExits: rowSalaryExits,
+        salaryJoiners: rowSalaryJoiners,
+        salaryClosing: rowSalaryClosing,
       };
     });
 
@@ -9538,6 +9619,14 @@ function AttritionAnalyticsSection({
         annualisedPct: lastRow.annualisedPct || 0,
         annVolPct: lastRow.annVolPct || 0,
         annInvolPct: lastRow.annInvolPct || 0,
+        salaryExits: ytdSalaryExits,
+        salaryJoiners: ytdSalaryJoiners,
+        salaryClosing: lastRow.salaryClosing || makeBracketMap(),
+        untaggedSalary: {
+          exits: ytdUntaggedExits,
+          joiners: ytdUntaggedJoiners,
+          closing: untaggedRunning,
+        },
       },
     };
   }, [filteredRoster, activeMonths, activeMonthSet]);
@@ -10292,82 +10381,278 @@ function AttritionAnalyticsSection({
             </div>
           </div>
 
-          {/* Row 2: Visual 3 — Monthly Headcount & Attrition Rate Matrix */}
-          <div data-motion="reveal" style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, overflow: 'hidden' }}>
-            <div
-              style={{
-                padding: '13px 18px',
-                borderBottom: `1px solid ${borderColor}`,
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '8px',
-                background: 'rgba(255,255,255,0.02)',
-              }}
-            >
-              <div>
-                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Monthly Headcount &amp; Attrition Rate Matrix</h3>
-                <span style={{ fontSize: '11.5px', color: mutedColor }}>
-                  Closing HC = Opening HC + Joiners − Exits · Attrition % = Exits ÷ Avg HC
-                </span>
-              </div>
-              <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#38bdf8' }}>{periodLabel}</span>
-            </div>
+{/* Row 2: Visual 3 — Monthly Headcount & Attrition Rate Matrix */}
+          {(() => {
+            const salaryField =
+              matrixSalaryMode === 'closing'
+                ? 'salaryClosing'
+                : matrixSalaryMode === 'joiners'
+                ? 'salaryJoiners'
+                : 'salaryExits';
+            const salaryGroupTitle =
+              matrixSalaryMode === 'closing'
+                ? 'Closing HC by Salary Bracket (Count)'
+                : matrixSalaryMode === 'joiners'
+                ? 'Joiners by Salary Bracket (Count)'
+                : 'Exits by Salary Bracket (Count)';
+            const untaggedCount =
+              monthlyMatrix.ytd.untaggedSalary?.[matrixSalaryMode] || 0;
+            const ytdSalaryMap = monthlyMatrix.ytd[salaryField] || {};
+            const attrVals = monthlyMatrix.rows.map((r) => r.attritionPct);
+            const minAttr = attrVals.length > 0 ? Math.min(...attrVals) : 0;
+            const maxAttr = attrVals.length > 0 ? Math.max(...attrVals) : 0;
 
-            <div className="table-scroll" style={{ width: '100%', overflowX: 'auto' }}>
-              <table className="attr-hc-table" style={{ minWidth: '620px' }}>
-                <thead>
-                  <tr>
-                    <th style={{ paddingLeft: '18px' }}>Month</th>
-                    <th>Opening HC</th>
-                    <th>Joiners</th>
-                    <th>Exits</th>
-                    <th>Closing HC</th>
-                    <th>Avg HC</th>
-                    <th style={{ paddingRight: '18px' }}>Attrition %</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(() => {
-                    const attrVals = monthlyMatrix.rows.map((r) => r.attritionPct);
-                    const minAttr = attrVals.length > 0 ? Math.min(...attrVals) : 0;
-                    const maxAttr = attrVals.length > 0 ? Math.max(...attrVals) : 0;
-                    return monthlyMatrix.rows.map((row) => {
-                      const attrHeat = getMonthlyAttrHeatStyle(row.attritionPct, minAttr, maxAttr);
-                      return (
-                        <tr key={row.month}>
-                          <td style={{ paddingLeft: '18px', fontWeight: 600, color: '#f8fafc' }}>{row.longLabel}</td>
-                          <td>{fmt(row.openingHc)}</td>
-                          <td style={{ color: '#38bdf8', fontWeight: 600 }}>{fmt(row.joiners)}</td>
-                          <td style={{ color: row.exits > 0 ? '#fca5a5' : mutedColor, fontWeight: 600 }}>{fmt(row.exits)}</td>
-                          <td style={{ fontWeight: 600 }}>{fmt(row.closingHc)}</td>
-                          <td style={{ color: mutedColor }}>{formatHcNum(row.avgHc)}</td>
-                          <td style={{ paddingRight: '18px', background: attrHeat.bg, color: attrHeat.color, fontWeight: 700 }}>
-                            {row.attritionPct.toFixed(1)}%
+            return (
+              <div
+                data-motion="reveal"
+                style={{
+                  borderRadius: '12px',
+                  background: subCardBg,
+                  border: `1px solid ${borderColor}`,
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    padding: '13px 18px',
+                    borderBottom: `1px solid ${borderColor}`,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                    background: 'rgba(255,255,255,0.02)',
+                  }}
+                >
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>
+                      Monthly Headcount &amp; Attrition Rate Matrix
+                    </h3>
+                    <span style={{ fontSize: '11.5px', color: mutedColor }}>
+                      Closing HC = Opening HC + Joiners − Exits · Attrition % = Exits ÷ Avg HC
+                      {untaggedCount > 0 ? ` · ${fmt(untaggedCount)} untagged in Salary Bracket` : ''}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        padding: '2px',
+                        borderRadius: '7px',
+                        background: 'rgba(255,255,255,0.05)',
+                        border: '1px solid rgba(167, 139, 250, 0.25)',
+                        gap: '2px',
+                      }}
+                    >
+                      {[
+                        { id: 'exits', label: 'Exits' },
+                        { id: 'closing', label: 'Closing HC' },
+                        { id: 'joiners', label: 'Joiners' },
+                      ].map((mode) => {
+                        const active = matrixSalaryMode === mode.id;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() => setMatrixSalaryMode(mode.id)}
+                            style={{
+                              border: 'none',
+                              borderRadius: '5px',
+                              padding: '3px 9px',
+                              fontSize: '11px',
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              background: active ? '#7c3aed' : 'transparent',
+                              color: active ? '#ffffff' : mutedColor,
+                            }}
+                          >
+                            {mode.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#38bdf8' }}>
+                      {periodLabel}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="table-scroll" style={{ width: '100%', overflowX: 'auto' }}>
+                  <table className="attr-hc-table" style={{ minWidth: '1160px' }}>
+                    <thead>
+                      <tr>
+                        <th
+                          rowSpan={2}
+                          style={{
+                            paddingLeft: '18px',
+                            textAlign: 'left',
+                            position: 'sticky',
+                            left: 0,
+                            zIndex: 3,
+                            background: '#162033',
+                            verticalAlign: 'bottom',
+                          }}
+                        >
+                          Month
+                        </th>
+                        <th rowSpan={2} style={{ verticalAlign: 'bottom' }}>Opening HC</th>
+                        <th rowSpan={2} style={{ verticalAlign: 'bottom' }}>Joiners</th>
+                        <th rowSpan={2} style={{ verticalAlign: 'bottom' }}>Exits</th>
+                        <th rowSpan={2} style={{ verticalAlign: 'bottom' }}>Closing HC</th>
+                        <th rowSpan={2} style={{ verticalAlign: 'bottom' }}>Avg HC</th>
+                        <th
+                          rowSpan={2}
+                          style={{
+                            verticalAlign: 'bottom',
+                            borderRight: '1px solid rgba(167, 139, 250, 0.3)',
+                          }}
+                        >
+                          Attrition %
+                        </th>
+                        <th
+                          colSpan={SALARY_BRACKETS.length}
+                          style={{
+                            textAlign: 'center',
+                            color: '#c4b5fd',
+                            background: 'rgba(139, 92, 246, 0.14)',
+                            borderBottom: '1px solid rgba(167, 139, 250, 0.25)',
+                            padding: '6px 12px',
+                            fontSize: '10.5px',
+                            letterSpacing: '0.06em',
+                          }}
+                        >
+                          {salaryGroupTitle}
+                        </th>
+                      </tr>
+                      <tr>
+                        {SALARY_BRACKETS.map((b, idx) => (
+                          <th
+                            key={b}
+                            style={{
+                              textAlign: 'right',
+                              paddingRight: idx === SALARY_BRACKETS.length - 1 ? '18px' : '12px',
+                              paddingTop: '6px',
+                              paddingBottom: '8px',
+                              fontSize: '10.5px',
+                              color: '#ddd6fe',
+                              background: 'rgba(139, 92, 246, 0.08)',
+                            }}
+                          >
+                            {b}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {monthlyMatrix.rows.map((row) => {
+                        const attrHeat = getMonthlyAttrHeatStyle(row.attritionPct, minAttr, maxAttr);
+                        const rowSalaryMap = row[salaryField] || {};
+                        return (
+                          <tr key={row.month}>
+                            <td
+                              style={{
+                                paddingLeft: '18px',
+                                fontWeight: 600,
+                                color: '#f8fafc',
+                                position: 'sticky',
+                                left: 0,
+                                zIndex: 2,
+                                background: '#0f172a',
+                              }}
+                            >
+                              {row.longLabel}
+                            </td>
+                            <td>{fmt(row.openingHc)}</td>
+                            <td style={{ color: '#38bdf8', fontWeight: 600 }}>{fmt(row.joiners)}</td>
+                            <td style={{ color: row.exits > 0 ? '#fca5a5' : mutedColor, fontWeight: 600 }}>
+                              {fmt(row.exits)}
+                            </td>
+                            <td style={{ fontWeight: 600 }}>{fmt(row.closingHc)}</td>
+                            <td style={{ color: mutedColor }}>{formatHcNum(row.avgHc)}</td>
+                            <td
+                              style={{
+                                background: attrHeat.bg,
+                                color: attrHeat.color,
+                                fontWeight: 700,
+                                borderRight: '1px solid rgba(167, 139, 250, 0.25)',
+                              }}
+                            >
+                              {row.attritionPct.toFixed(1)}%
+                            </td>
+                            {SALARY_BRACKETS.map((b, idx) => {
+                              const count = rowSalaryMap[b] || 0;
+                              return (
+                                <td
+                                  key={b}
+                                  style={{
+                                    paddingRight: idx === SALARY_BRACKETS.length - 1 ? '18px' : '12px',
+                                    color: count > 0 ? '#e9d5ff' : mutedColor,
+                                    opacity: count > 0 ? 1 : 0.4,
+                                    fontWeight: count > 0 ? 600 : 400,
+                                    background: count > 0 ? 'rgba(139, 92, 246, 0.05)' : 'transparent',
+                                  }}
+                                >
+                                  {fmt(count)}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot>
+                      <tr
+                        style={{
+                          background: 'rgba(30, 41, 59, 0.85)',
+                          fontWeight: 800,
+                          borderTop: `1.5px solid ${borderColor}`,
+                        }}
+                      >
+                        <td
+                          style={{
+                            paddingLeft: '18px',
+                            color: '#f8fafc',
+                            position: 'sticky',
+                            left: 0,
+                            zIndex: 2,
+                            background: '#1e293b',
+                          }}
+                        >
+                          YTD
+                        </td>
+                        <td>{fmt(monthlyMatrix.ytd.openingHc)}</td>
+                        <td style={{ color: '#38bdf8' }}>{fmt(monthlyMatrix.ytd.joiners)}</td>
+                        <td style={{ color: '#f87171' }}>{fmt(monthlyMatrix.ytd.exits)}</td>
+                        <td style={{ color: '#34d399' }}>{fmt(monthlyMatrix.ytd.closingHc)}</td>
+                        <td>{monthlyMatrix.ytd.avgHc.toFixed(1)}</td>
+                        <td
+                          style={{
+                            color: '#fde047',
+                            borderRight: '1px solid rgba(167, 139, 250, 0.25)',
+                          }}
+                        >
+                          {monthlyMatrix.ytd.attritionPct.toFixed(1)}%
+                        </td>
+                        {SALARY_BRACKETS.map((b, idx) => (
+                          <td
+                            key={b}
+                            style={{
+                              paddingRight: idx === SALARY_BRACKETS.length - 1 ? '18px' : '12px',
+                              color: '#c4b5fd',
+                              background: 'rgba(139, 92, 246, 0.1)',
+                            }}
+                          >
+                            {fmt(ytdSalaryMap[b] || 0)}
                           </td>
-                        </tr>
-                      );
-                    });
-                  })()}
-                </tbody>
-                <tfoot>
-                  <tr style={{ background: 'rgba(30, 41, 59, 0.85)', fontWeight: 800, borderTop: `1.5px solid ${borderColor}` }}>
-                    <td style={{ paddingLeft: '18px', color: '#f8fafc' }}>YTD</td>
-                    <td>{fmt(monthlyMatrix.ytd.openingHc)}</td>
-                    <td style={{ color: '#38bdf8' }}>{fmt(monthlyMatrix.ytd.joiners)}</td>
-                    <td style={{ color: '#f87171' }}>{fmt(monthlyMatrix.ytd.exits)}</td>
-                    <td style={{ color: '#34d399' }}>{fmt(monthlyMatrix.ytd.closingHc)}</td>
-                    <td>{monthlyMatrix.ytd.avgHc.toFixed(1)}</td>
-                    <td style={{ paddingRight: '18px', color: '#fde047' }}>{monthlyMatrix.ytd.attritionPct.toFixed(1)}%</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          </div>
-
-          {/* Row 3: Visual 4A (True Attrition Rate % Leaderboard) + Visual 4C (Salary Bracket + Active vs Exited Demographics) */}
-          <div className="attr-bottom-grid">
+                        ))}
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
             {/* Visual 4A: True Attrition Rate % Leaderboard */}
             <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px', display: 'flex', flexDirection: 'column' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
