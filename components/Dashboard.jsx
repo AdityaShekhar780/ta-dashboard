@@ -8975,224 +8975,363 @@ const TENURE_BUCKETS = [
 
 const AGE_BAND_ORDER = ['<25', '25-30', '31-35', '36-40', '40+', 'Unknown'];
 
-function formatTenureShort(days) {
-  if (days === null || days === undefined || !Number.isFinite(days)) return '—';
-  if (days < 60) return `${days}d`;
-  if (days < 365) return `${(days / 30.4).toFixed(1)} mos`;
-  return `${(days / 365.25).toFixed(1)} yrs`;
+function formatMonthLong(ym) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(ym || ''));
+  if (!m) return ym;
+  const idx = parseInt(m[2], 10) - 1;
+  return `${MONTH_NAMES[idx] || m[2]} ${m[1]}`;
+}
+
+function formatHcNum(val) {
+  const n = Number(val || 0);
+  if (!Number.isFinite(n)) return '0';
+  return Number.isInteger(n) ? fmt(n) : n.toFixed(1);
+}
+
+function getMonthlyAttrHeatStyle(pct) {
+  if (pct <= 0) return { bg: 'rgba(16, 185, 129, 0.14)', color: '#6ee7b7' };
+  if (pct <= 4.0) return { bg: 'rgba(16, 185, 129, 0.22)', color: '#6ee7b7' };
+  if (pct <= 6.0) return { bg: 'rgba(234, 179, 8, 0.22)', color: '#fde047' };
+  if (pct <= 7.5) return { bg: 'rgba(249, 115, 22, 0.24)', color: '#fdba74' };
+  return { bg: 'rgba(239, 68, 68, 0.28)', color: '#fca5a5' };
+}
+
+function getAnnualisedHeatStyle(pct) {
+  if (pct <= 65) return { bg: 'rgba(16, 185, 129, 0.22)', color: '#6ee7b7' };
+  if (pct <= 82) return { bg: 'rgba(234, 179, 8, 0.22)', color: '#fde047' };
+  if (pct <= 92) return { bg: 'rgba(249, 115, 22, 0.24)', color: '#fdba74' };
+  return { bg: 'rgba(239, 68, 68, 0.28)', color: '#fca5a5' };
 }
 
 function AttritionAnalyticsSection({
   attritionData,
-  momSeries = [],
   unitKey,
   selectedBu,
 }) {
   const [periodMode, setPeriodMode] = useState('fy26_27'); // 'fy26_27' | 'fy25_26' | 'all_from_jun25'
-  const [dateBasis, setDateBasis] = useState('exit'); // 'exit' | 'resignation'
+  const [buFilter, setBuFilter] = useState(selectedBu || 'all');
+  const [deptFilter, setDeptFilter] = useState('all');
+  const [managerFilter, setManagerFilter] = useState('all');
   const [empTypeFilter, setEmpTypeFilter] = useState('all');
-  const [exitTypeFilter, setExitTypeFilter] = useState('all');
-  const [locationFilter, setLocationFilter] = useState('all');
   const [salaryFilter, setSalaryFilter] = useState('all');
-  const [hotspotTab, setHotspotTab] = useState('department'); // 'department' | 'manager' | 'designation' | 'band'
-  const [taViewTab, setTaViewTab] = useState('channel'); // 'channel' | 'recruiter'
-  const [drillFilter, setDrillFilter] = useState(null); // { type, value, label }
-  const [searchQuery, setSearchQuery] = useState('');
+
+  const [rateTab, setRateTab] = useState('department'); // 'department' | 'businessUnit' | 'manager' | 'band'
+  const [rateSort, setRateSort] = useState('rate'); // 'rate' | 'exits'
+  const [demoTab, setDemoTab] = useState('age'); // 'age' | 'gender' | 'location'
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState(null);
-  const [showAllRows, setShowAllRows] = useState(false);
+
+  // Sync inline BU dropdown when top BU pill changes
+  useEffect(() => {
+    setBuFilter(selectedBu || 'all');
+  }, [selectedBu]);
 
   const allRecords = useMemo(() => {
     return Array.isArray(attritionData?.records) ? attritionData.records : [];
   }, [attritionData]);
 
-  // Scope records by global Unit (overall / mu / tetr) and Business Unit
-  const scopedRecords = useMemo(() => {
+  // Scope by global Payroll Unit (Overall / MU / TETR)
+  const unitRecords = useMemo(() => {
     return allRecords.filter((r) => {
       if (unitKey && unitKey !== 'overall' && r.unitKey && r.unitKey !== unitKey) {
         return false;
       }
-      if (selectedBu && selectedBu !== 'all' && r.businessUnit !== selectedBu) {
-        return false;
-      }
       return true;
     });
-  }, [allRecords, unitKey, selectedBu]);
+  }, [allRecords, unitKey]);
 
-  const displayedMonths = useMemo(() => {
-    if (periodMode === 'fy26_27') return generateMonthSequence('2026-04', '2027-03');
-    if (periodMode === 'fy25_26') return generateMonthSequence('2025-06', '2026-03');
-    return generateMonthSequence('2025-06', '2027-03');
-  }, [periodMode]);
-
-  const displayedMonthSet = useMemo(() => new Set(displayedMonths), [displayedMonths]);
-
+  // Dynamic cascading dropdown options
   const filterOptions = useMemo(() => {
+    const bus = new Set();
+    const depts = new Set();
+    const managers = new Set();
     const empTypes = new Set();
-    const locations = new Set();
-    let hasSalary = false;
-    scopedRecords.forEach((r) => {
-      if (r.empType && r.empType !== 'Unspecified') empTypes.add(r.empType);
-      if (r.officeLocation && r.officeLocation !== 'Unspecified') locations.add(r.officeLocation);
-      if (r.salaryBracket) hasSalary = true;
-    });
-    return {
-      empTypes: Array.from(empTypes).sort((a, b) => a.localeCompare(b)),
-      locations: Array.from(locations).sort((a, b) => a.localeCompare(b)),
-      hasSalaryData: hasSalary,
-    };
-  }, [scopedRecords]);
+    let hasSalaryData = false;
 
-  // Period + dropdown filtered records
-  const filteredExits = useMemo(() => {
-    return scopedRecords.filter((r) => {
-      const targetYm = dateBasis === 'exit' ? (r.exitYm || r.dorYm) : (r.dorYm || r.exitYm);
-      if (targetYm && !displayedMonthSet.has(targetYm)) return false;
-      if (!targetYm) return false;
+    unitRecords.forEach((r) => {
+      if (r.businessUnit && r.businessUnit !== 'Other') bus.add(r.businessUnit);
+      if (r.empType && r.empType !== 'Unspecified') empTypes.add(r.empType);
+      if (r.salaryBracket) hasSalaryData = true;
+
+      if (buFilter === 'all' || r.businessUnit === buFilter) {
+        if (r.department && r.department !== 'Unspecified') depts.add(r.department);
+        if (deptFilter === 'all' || r.department === deptFilter) {
+          if (r.directManager && r.directManager !== 'Unassigned') managers.add(r.directManager);
+        }
+      }
+    });
+
+    return {
+      bus: Array.from(bus).sort((a, b) => a.localeCompare(b)),
+      depts: Array.from(depts).sort((a, b) => a.localeCompare(b)),
+      managers: Array.from(managers).sort((a, b) => a.localeCompare(b)),
+      empTypes: Array.from(empTypes).sort((a, b) => a.localeCompare(b)),
+      hasSalaryData,
+    };
+  }, [unitRecords, buFilter, deptFilter]);
+
+  useEffect(() => {
+    if (buFilter !== 'all' && !filterOptions.bus.includes(buFilter)) setBuFilter('all');
+  }, [buFilter, filterOptions.bus]);
+
+  useEffect(() => {
+    if (deptFilter !== 'all' && !filterOptions.depts.includes(deptFilter)) setDeptFilter('all');
+  }, [deptFilter, filterOptions.depts]);
+
+  useEffect(() => {
+    if (managerFilter !== 'all' && !filterOptions.managers.includes(managerFilter)) setManagerFilter('all');
+  }, [managerFilter, filterOptions.managers]);
+
+  // Filtered full employee roster (Active + Exited)
+  const filteredRoster = useMemo(() => {
+    return unitRecords.filter((r) => {
+      if (buFilter !== 'all' && r.businessUnit !== buFilter) return false;
+      if (deptFilter !== 'all' && r.department !== deptFilter) return false;
+      if (managerFilter !== 'all' && r.directManager !== managerFilter) return false;
       if (empTypeFilter !== 'all' && r.empType !== empTypeFilter) return false;
-      if (exitTypeFilter !== 'all' && r.exitType !== exitTypeFilter) return false;
-      if (locationFilter !== 'all' && r.officeLocation !== locationFilter) return false;
       if (salaryFilter !== 'all' && r.salaryBracket !== salaryFilter) return false;
       return true;
     });
-  }, [
-    scopedRecords,
-    dateBasis,
-    displayedMonthSet,
-    empTypeFilter,
-    exitTypeFilter,
-    locationFilter,
-    salaryFilter,
-  ]);
+  }, [unitRecords, buFilter, deptFilter, managerFilter, empTypeFilter, salaryFilter]);
 
-  // Monthly joinings lookup from momSeries (already synced to Unit)
-  const joiningsByMonth = useMemo(() => {
-    const map = {};
-    (momSeries || []).forEach((m) => {
-      if (!m || !m.month) return;
-      if (selectedBu === 'all') {
-        map[m.month] = Number(m.joined || 0);
-      } else {
-        map[m.month] = Number(m.byBu?.[selectedBu]?.joined || 0);
+  const todayYm = useMemo(() => todayIST().slice(0, 7), []);
+
+  // Determine active months for the selected timeline (capped at current month so future empty months don't dilute Avg HC / Annualised)
+  const activeMonths = useMemo(() => {
+    const seq =
+      periodMode === 'fy26_27'
+        ? generateMonthSequence('2026-04', '2027-03')
+        : periodMode === 'fy25_26'
+        ? generateMonthSequence('2025-06', '2026-03')
+        : generateMonthSequence('2025-06', '2027-03');
+
+    const pastOrCurrent = seq.filter((ym) => ym <= todayYm);
+    return pastOrCurrent.length > 0 ? pastOrCurrent : seq.slice(0, 6);
+  }, [periodMode, todayYm]);
+
+  const activeMonthSet = useMemo(() => new Set(activeMonths), [activeMonths]);
+
+  // Visual 3 & Core Engine: Monthly Headcount & Attrition Rate Matrix
+  const monthlyMatrix = useMemo(() => {
+    if (activeMonths.length === 0) {
+      return {
+        rows: [],
+        ytd: {
+          openingHc: 0,
+          joiners: 0,
+          exits: 0,
+          volExits: 0,
+          involExits: 0,
+          closingHc: 0,
+          avgHc: 0,
+          attritionPct: 0,
+          volPct: 0,
+          involPct: 0,
+          annualisedPct: 0,
+          annVolPct: 0,
+          annInvolPct: 0,
+        },
+      };
+    }
+
+    const startYm = activeMonths[0];
+
+    // Opening HC at start of first month: joined before startYm (or blank DOJ) AND not exited before startYm
+    let runningHc = 0;
+    filteredRoster.forEach((r) => {
+      const joinedBefore = !r.dojYm || r.dojYm < startYm;
+      const exitedBefore = Boolean(r.isExited && r.exitYm && r.exitYm < startYm);
+      if (joinedBefore && !exitedBefore) {
+        runningHc++;
       }
     });
-    return map;
-  }, [momSeries, selectedBu]);
 
-  // Monthly trend series: Joinings vs Exits vs Resignations
-  const monthlyTrend = useMemo(() => {
+    const joinersByYm = {};
     const exitsByYm = {};
+    const volByYm = {};
+    const involByYm = {};
     const resByYm = {};
 
-    scopedRecords.forEach((r) => {
-      if (empTypeFilter !== 'all' && r.empType !== empTypeFilter) return;
-      if (exitTypeFilter !== 'all' && r.exitType !== exitTypeFilter) return;
-      if (locationFilter !== 'all' && r.officeLocation !== locationFilter) return;
-      if (salaryFilter !== 'all' && r.salaryBracket !== salaryFilter) return;
-
-      if (r.exitYm && displayedMonthSet.has(r.exitYm)) {
-        exitsByYm[r.exitYm] = (exitsByYm[r.exitYm] || 0) + 1;
+    filteredRoster.forEach((r) => {
+      if (r.dojYm && activeMonthSet.has(r.dojYm)) {
+        joinersByYm[r.dojYm] = (joinersByYm[r.dojYm] || 0) + 1;
       }
-      if (r.dorYm && displayedMonthSet.has(r.dorYm)) {
+      if (r.isExited && r.exitYm && activeMonthSet.has(r.exitYm)) {
+        exitsByYm[r.exitYm] = (exitsByYm[r.exitYm] || 0) + 1;
+        if (r.exitType === 'Involuntary') {
+          involByYm[r.exitYm] = (involByYm[r.exitYm] || 0) + 1;
+        } else {
+          volByYm[r.exitYm] = (volByYm[r.exitYm] || 0) + 1;
+        }
+      }
+      if (r.dorYm && activeMonthSet.has(r.dorYm)) {
         resByYm[r.dorYm] = (resByYm[r.dorYm] || 0) + 1;
       }
     });
 
-    const full = displayedMonths.map((ym) => ({
-      month: ym,
-      label: formatYearMonth(ym),
-      joined: joiningsByMonth[ym] || 0,
-      exits: exitsByYm[ym] || 0,
-      resignations: resByYm[ym] || 0,
-    }));
+    let cumExits = 0;
+    let cumVol = 0;
+    let cumInvol = 0;
+    let totalJoiners = 0;
+    let sumAvgHc = 0;
 
-    let lastActive = -1;
-    for (let i = 0; i < full.length; i++) {
-      if (full[i].joined > 0 || full[i].exits > 0 || full[i].resignations > 0) {
-        lastActive = i;
-      }
-    }
-    return lastActive >= 0 ? full.slice(0, lastActive + 1) : full.slice(0, 6);
-  }, [
-    scopedRecords,
-    displayedMonths,
-    displayedMonthSet,
-    joiningsByMonth,
-    empTypeFilter,
-    exitTypeFilter,
-    locationFilter,
-    salaryFilter,
-  ]);
+    const rows = activeMonths.map((ym, idx) => {
+      const openingHc = runningHc;
+      const joiners = joinersByYm[ym] || 0;
+      const exits = exitsByYm[ym] || 0;
+      const volExits = volByYm[ym] || 0;
+      const involExits = involByYm[ym] || 0;
+      const resignations = resByYm[ym] || 0;
+      const closingHc = Math.max(0, openingHc + joiners - exits);
+      const avgHc = (openingHc + closingHc) / 2;
 
-  // Core KPIs
-  const kpis = useMemo(() => {
-    const totalExits = filteredExits.length;
-    let servingNotice = 0;
-    let infant0to30 = 0;
-    let infant31to90 = 0;
-    let voluntary = 0;
-    let involuntary = 0;
-    let tenureSum = 0;
-    let tenureCount = 0;
-    let noticeSum = 0;
-    let noticeCount = 0;
-    let mismatchCount = 0;
-    let clawbackCount = 0;
+      runningHc = closingHc;
+      totalJoiners += joiners;
+      cumExits += exits;
+      cumVol += volExits;
+      cumInvol += involExits;
+      sumAvgHc += avgHc;
 
-    filteredExits.forEach((r) => {
-      if (r.isServingNotice) servingNotice++;
-      if (r.tenureDays !== null && r.tenureDays !== undefined) {
-        tenureSum += r.tenureDays;
-        tenureCount++;
-        if (r.tenureDays <= 30) infant0to30++;
-        else if (r.tenureDays <= 90) infant31to90++;
-      }
-      if (r.noticeDays !== null && r.noticeDays !== undefined) {
-        noticeSum += r.noticeDays;
-        noticeCount++;
-      }
-      if (r.exitType === 'Voluntary') voluntary++;
-      else if (r.exitType === 'Involuntary') involuntary++;
-      if (r.reasonMismatch) mismatchCount++;
-      if (r.agencyClawbackRisk) clawbackCount++;
+      const attritionPct = avgHc > 0 ? (exits / avgHc) * 100 : 0;
+      const volPct = avgHc > 0 ? (volExits / avgHc) * 100 : 0;
+      const involPct = avgHc > 0 ? (involExits / avgHc) * 100 : 0;
+
+      const annFactor = 12 / (idx + 1);
+      const annualisedPct = avgHc > 0 ? (cumExits / avgHc) * annFactor * 100 : 0;
+      const annVolPct = avgHc > 0 ? (cumVol / avgHc) * annFactor * 100 : 0;
+      const annInvolPct = avgHc > 0 ? (cumInvol / avgHc) * annFactor * 100 : 0;
+
+      return {
+        month: ym,
+        label: formatYearMonth(ym),
+        longLabel: formatMonthLong(ym),
+        openingHc,
+        joiners,
+        exits,
+        volExits,
+        involExits,
+        resignations,
+        closingHc,
+        avgHc,
+        attritionPct,
+        volPct,
+        involPct,
+        annualisedPct,
+        annVolPct,
+        annInvolPct,
+      };
     });
 
-    const infantTotal = infant0to30 + infant31to90;
-    const infantPct = totalExits > 0 ? Math.round((infantTotal / totalExits) * 1000) / 10 : 0;
-    const volPct = totalExits > 0 ? Math.round((voluntary / totalExits) * 100) : 0;
-    const involPct = totalExits > 0 ? Math.round((involuntary / totalExits) * 100) : 0;
-    const avgTenureDays = tenureCount > 0 ? Math.round(tenureSum / tenureCount) : null;
-    const avgNoticeDays = noticeCount > 0 ? Math.round(noticeSum / noticeCount) : null;
-
-    const totalJoined = monthlyTrend.reduce((s, m) => s + m.joined, 0);
-    const netFlow = totalJoined - totalExits;
+    const ytdOpening = rows.length > 0 ? rows[0].openingHc : 0;
+    const ytdClosing = rows.length > 0 ? rows[rows.length - 1].closingHc : 0;
+    const ytdAvgHc = rows.length > 0 ? sumAvgHc / rows.length : 0;
+    const lastRow = rows[rows.length - 1] || {};
 
     return {
-      totalExits,
-      servingNotice,
-      infant0to30,
-      infant31to90,
-      infantTotal,
-      infantPct,
-      voluntary,
-      involuntary,
-      volPct,
-      involPct,
-      avgTenureDays,
-      avgNoticeDays,
-      totalJoined,
-      netFlow,
-      mismatchCount,
-      clawbackCount,
+      rows,
+      ytd: {
+        openingHc: ytdOpening,
+        joiners: totalJoiners,
+        exits: cumExits,
+        volExits: cumVol,
+        involExits: cumInvol,
+        closingHc: ytdClosing,
+        avgHc: ytdAvgHc,
+        attritionPct: ytdAvgHc > 0 ? (cumExits / ytdAvgHc) * 100 : 0,
+        volPct: ytdAvgHc > 0 ? (cumVol / ytdAvgHc) * 100 : 0,
+        involPct: ytdAvgHc > 0 ? (cumInvol / ytdAvgHc) * 100 : 0,
+        annualisedPct: lastRow.annualisedPct || 0,
+        annVolPct: lastRow.annVolPct || 0,
+        annInvolPct: lastRow.annInvolPct || 0,
+      },
     };
-  }, [filteredExits, monthlyTrend]);
+  }, [filteredRoster, activeMonths, activeMonthSet]);
 
-  // Tenure distribution
+  // Period Exits & Active Employees for KPIs & Distributions
+  const periodExits = useMemo(() => {
+    return filteredRoster.filter((r) => r.isExited && r.exitYm && activeMonthSet.has(r.exitYm));
+  }, [filteredRoster, activeMonthSet]);
+
+  const activeEmployees = useMemo(() => {
+    return filteredRoster.filter((r) => r.isActive);
+  }, [filteredRoster]);
+
+  // 6 Executive KPIs
+  const kpis = useMemo(() => {
+    const totalEmployees = filteredRoster.length;
+    const activeCount = activeEmployees.length;
+    const servingNoticeCount = activeEmployees.filter((r) => r.isServingNotice).length;
+    const exitCount = periodExits.length;
+
+    let infantCount = 0;
+    let volCount = 0;
+    let involCount = 0;
+    let exitAgeSum = 0;
+    let exitAgeCnt = 0;
+    let exitTenureSum = 0;
+    let exitTenureCnt = 0;
+
+    periodExits.forEach((r) => {
+      if (r.tenureDays !== null && r.tenureDays !== undefined) {
+        if (r.tenureDays <= 90) infantCount++;
+        exitTenureSum += r.tenureDays;
+        exitTenureCnt++;
+      }
+      if (r.exitType === 'Involuntary') involCount++;
+      else volCount++;
+      if (r.ageYears !== null && r.ageYears !== undefined && Number.isFinite(r.ageYears)) {
+        exitAgeSum += r.ageYears;
+        exitAgeCnt++;
+      }
+    });
+
+    let activeAgeSum = 0;
+    let activeAgeCnt = 0;
+    let activeTenureSum = 0;
+    let activeTenureCnt = 0;
+
+    activeEmployees.forEach((r) => {
+      if (r.ageYears !== null && r.ageYears !== undefined && Number.isFinite(r.ageYears)) {
+        activeAgeSum += r.ageYears;
+        activeAgeCnt++;
+      }
+      if (r.tenureDays !== null && r.tenureDays !== undefined) {
+        activeTenureSum += r.tenureDays;
+        activeTenureCnt++;
+      }
+    });
+
+    const meanAgeActive = activeAgeCnt > 0 ? activeAgeSum / activeAgeCnt : null;
+    const meanAgeExited = exitAgeCnt > 0 ? exitAgeSum / exitAgeCnt : null;
+    const meanTenureActiveMos = activeTenureCnt > 0 ? activeTenureSum / activeTenureCnt / 30.4375 : null;
+    const meanTenureExitedMos = exitTenureCnt > 0 ? exitTenureSum / exitTenureCnt / 30.4375 : null;
+
+    return {
+      totalEmployees,
+      activeCount,
+      activeSharePct: totalEmployees > 0 ? Math.round((activeCount / totalEmployees) * 100) : 0,
+      servingNoticeCount,
+      exitCount,
+      infantCount,
+      volCount,
+      involCount,
+      attritionRatePct: monthlyMatrix.ytd.attritionPct,
+      annualisedPct: monthlyMatrix.ytd.annualisedPct,
+      volPct: monthlyMatrix.ytd.volPct,
+      involPct: monthlyMatrix.ytd.involPct,
+      meanAgeActive,
+      meanAgeExited,
+      meanTenureActiveMos,
+      meanTenureExitedMos,
+    };
+  }, [filteredRoster, activeEmployees, periodExits, monthlyMatrix]);
+
+  // Visual 2: Tenure-at-Exit Distribution
   const tenureDist = useMemo(() => {
     const counts = {};
-    filteredExits.forEach((r) => {
+    periodExits.forEach((r) => {
       counts[r.tenureBucket] = (counts[r.tenureBucket] || 0) + 1;
     });
-    const total = Math.max(1, filteredExits.length);
+    const total = Math.max(1, periodExits.length);
     return TENURE_BUCKETS.map((b) => {
       const count = counts[b.key] || 0;
       return {
@@ -9201,216 +9340,126 @@ function AttritionAnalyticsSection({
         pct: Math.round((count / total) * 1000) / 10,
       };
     });
-  }, [filteredExits]);
+  }, [periodExits]);
 
-  // Exit Reason Intelligence (Employee vs Admin side-by-side)
-  const reasonComparison = useMemo(() => {
+  // Visual 4A: True Attrition Rate % Leaderboard (Dept / BU / Manager / Band)
+  const attritionRateLeaderboard = useMemo(() => {
+    const startYm = activeMonths[0] || '';
     const map = {};
-    const add = (raw, field) => {
-      const label = raw && raw !== 'Unspecified' ? raw : 'Unspecified';
-      if (!map[label]) map[label] = { reason: label, emp: 0, admin: 0 };
-      map[label][field]++;
+
+    const getKey = (r) => {
+      if (rateTab === 'department') return r.department || 'Unspecified';
+      if (rateTab === 'businessUnit') return r.businessUnit || 'Other';
+      if (rateTab === 'manager') return r.directManager || 'Unassigned';
+      return r.band && r.band !== '—'
+        ? `${r.band}${r.jobLevel && r.jobLevel !== '—' ? ` · ${r.jobLevel}` : ''}`
+        : (r.jobLevel && r.jobLevel !== '—' ? r.jobLevel : 'Unspecified');
     };
-    filteredExits.forEach((r) => {
-      add(r.sepReasonEmp, 'emp');
-      add(r.sepReasonAdmin, 'admin');
-    });
-    const total = Math.max(1, filteredExits.length);
-    return Object.values(map)
-      .sort((a, b) => Math.max(b.emp, b.admin) - Math.max(a.emp, a.admin))
-      .slice(0, 6)
-      .map((item) => ({
-        ...item,
-        empPct: Math.round((item.emp / total) * 100),
-        adminPct: Math.round((item.admin / total) * 100),
-        hasGap: Math.abs(item.emp - item.admin) >= 2 && item.emp > 0 && item.admin > 0,
-      }));
-  }, [filteredExits]);
 
-  // Hotspots Leaderboard (Department / Manager / Designation / Band-Level)
-  const hotspotRows = useMemo(() => {
-    const map = {};
-    filteredExits.forEach((r) => {
-      let key = 'Unspecified';
-      if (hotspotTab === 'department') key = r.department || 'Unspecified';
-      else if (hotspotTab === 'manager') key = r.directManager || 'Unassigned';
-      else if (hotspotTab === 'designation') key = r.designation || '—';
-      else key = r.band && r.band !== '—' ? `${r.band}${r.jobLevel && r.jobLevel !== '—' ? ` · ${r.jobLevel}` : ''}` : (r.jobLevel || 'Unspecified');
-
+    filteredRoster.forEach((r) => {
+      const key = getKey(r);
       if (!map[key]) {
-        map[key] = { label: key, exits: 0, infant: 0, tenureSum: 0, tenureCnt: 0 };
+        map[key] = { label: key, active: 0, opening: 0, closing: 0, exits: 0, infant: 0 };
       }
-      map[key].exits++;
-      if (r.tenureDays !== null && r.tenureDays <= 90) map[key].infant++;
-      if (r.tenureDays !== null) {
-        map[key].tenureSum += r.tenureDays;
-        map[key].tenureCnt++;
-      }
-    });
-    return Object.values(map)
-      .sort((a, b) => b.exits - a.exits || b.infant - a.infant)
-      .slice(0, 8)
-      .map((row) => ({
-        ...row,
-        avgTenureDays: row.tenureCnt > 0 ? Math.round(row.tenureSum / row.tenureCnt) : null,
-      }));
-  }, [filteredExits, hotspotTab]);
+      if (r.isActive) map[key].active++;
 
-  // TA Quality-of-Hire (Channel / Recruiter linked from Master Offered)
-  const taQualityRows = useMemo(() => {
-    const map = {};
-    let linkedCount = 0;
-    filteredExits.forEach((r) => {
-      const key =
-        taViewTab === 'channel'
-          ? (r.hiringChannel || '')
-          : (r.hiringRecruiter && r.hiringRecruiter !== '—' ? r.hiringRecruiter : '');
-      if (!key) return;
-      linkedCount++;
-      if (!map[key]) map[key] = { label: key, exits: 0, infant: 0, clawback: 0 };
-      map[key].exits++;
-      if (r.tenureDays !== null && r.tenureDays <= 90) map[key].infant++;
-      if (r.agencyClawbackRisk) map[key].clawback++;
+      const joinedBefore = !r.dojYm || (startYm && r.dojYm < startYm);
+      const exitedBefore = Boolean(r.isExited && r.exitYm && startYm && r.exitYm < startYm);
+      if (joinedBefore && !exitedBefore) map[key].opening++;
+
+      if (r.isExited && r.exitYm && activeMonthSet.has(r.exitYm)) {
+        map[key].exits++;
+        if (r.tenureDays !== null && r.tenureDays <= 90) map[key].infant++;
+      }
     });
+
+    // Compute closing HC & true attrition rate %
     const rows = Object.values(map)
-      .sort((a, b) => b.infant - a.infant || b.exits - a.exits)
-      .slice(0, 7);
-    return { linkedCount, rows };
-  }, [filteredExits, taViewTab]);
+      .map((item) => {
+        const avgHc = (item.opening + item.active) / 2;
+        const denom = avgHc > 0 ? avgHc : (item.active + item.exits);
+        const ratePct = denom > 0 ? (item.exits / denom) * 100 : 0;
+        return { ...item, ratePct };
+      })
+      .filter((item) => item.exits > 0 || item.active > 0);
 
-  // Salary Bracket Distribution (strictly from Attrition tab)
+    rows.sort((a, b) => {
+      if (rateSort === 'exits') return b.exits - a.exits || b.ratePct - a.ratePct;
+      return b.ratePct - a.ratePct || b.exits - a.exits;
+    });
+
+    return rows.slice(0, 10);
+  }, [filteredRoster, activeMonths, activeMonthSet, rateTab, rateSort]);
+
+  // Visual 4C-1: Attrition by Salary Bracket (strictly from Attrition tab)
   const salaryDist = useMemo(() => {
-    const counts = {};
-    const infants = {};
+    const activeMap = {};
+    const exitMap = {};
     let populated = 0;
-    filteredExits.forEach((r) => {
+
+    filteredRoster.forEach((r) => {
       if (!r.salaryBracket) return;
       populated++;
-      counts[r.salaryBracket] = (counts[r.salaryBracket] || 0) + 1;
-      if (r.tenureDays !== null && r.tenureDays <= 90) {
-        infants[r.salaryBracket] = (infants[r.salaryBracket] || 0) + 1;
+      if (r.isActive) activeMap[r.salaryBracket] = (activeMap[r.salaryBracket] || 0) + 1;
+      if (r.isExited && r.exitYm && activeMonthSet.has(r.exitYm)) {
+        exitMap[r.salaryBracket] = (exitMap[r.salaryBracket] || 0) + 1;
       }
     });
-    const denom = Math.max(1, populated);
+
     return {
       populated,
       rows: SALARY_BRACKETS.map((b) => {
-        const count = counts[b] || 0;
-        return {
-          bracket: b,
-          count,
-          infant: infants[b] || 0,
-          pct: Math.round((count / denom) * 1000) / 10,
-        };
+        const active = activeMap[b] || 0;
+        const exits = exitMap[b] || 0;
+        const denom = active + exits;
+        const ratePct = denom > 0 ? Math.round((exits / denom) * 1000) / 10 : 0;
+        return { bracket: b, active, exits, ratePct };
       }),
     };
-  }, [filteredExits]);
+  }, [filteredRoster, activeMonthSet]);
 
-  // Demographics Snapshot (Gender + Age Band)
-  const demographics = useMemo(() => {
-    const gMap = {};
-    const aMap = {};
-    filteredExits.forEach((r) => {
-      const g = r.gender || 'Unspecified';
-      gMap[g] = (gMap[g] || 0) + 1;
-      const a = r.ageBand || 'Unknown';
-      aMap[a] = (aMap[a] || 0) + 1;
+  // Visual 4C-2: Workforce Demographics Split (Active vs Exited by Age / Gender / Location)
+  const demographicsSplit = useMemo(() => {
+    const map = {};
+    filteredRoster.forEach((r) => {
+      const key =
+        demoTab === 'age'
+          ? (r.ageBand || 'Unknown')
+          : demoTab === 'gender'
+          ? (r.gender || 'Unspecified')
+          : (r.officeLocation || 'Unspecified');
+
+      if (!map[key]) map[key] = { label: key, active: 0, exits: 0 };
+      if (r.isActive) map[key].active++;
+      if (r.isExited && r.exitYm && activeMonthSet.has(r.exitYm)) map[key].exits++;
     });
-    const total = Math.max(1, filteredExits.length);
-    return {
-      gender: Object.entries(gMap)
-        .map(([label, count]) => ({ label, count, pct: Math.round((count / total) * 100) }))
-        .sort((a, b) => b.count - a.count),
-      age: AGE_BAND_ORDER.filter((k) => aMap[k] > 0).map((label) => ({
-        label,
-        count: aMap[label],
-        pct: Math.round((aMap[label] / total) * 100),
-      })),
-    };
-  }, [filteredExits]);
 
-  // Exit Register table rows (applies interactive drillFilter + search)
-  const tableRows = useMemo(() => {
-    const q = norm(searchQuery);
-    return filteredExits
-      .filter((r) => {
-        if (drillFilter) {
-          if (drillFilter.type === 'month') {
-            const ym = dateBasis === 'exit' ? (r.exitYm || r.dorYm) : (r.dorYm || r.exitYm);
-            if (ym !== drillFilter.value) return false;
-          } else if (drillFilter.type === 'tenure' && r.tenureBucket !== drillFilter.value) {
-            return false;
-          } else if (drillFilter.type === 'reason') {
-            if (r.sepReasonEmp !== drillFilter.value && r.sepReasonAdmin !== drillFilter.value) return false;
-          } else if (drillFilter.type === 'mismatch' && !r.reasonMismatch) {
-            return false;
-          } else if (drillFilter.type === 'department' && r.department !== drillFilter.value) {
-            return false;
-          } else if (drillFilter.type === 'manager' && r.directManager !== drillFilter.value) {
-            return false;
-          } else if (drillFilter.type === 'designation' && r.designation !== drillFilter.value) {
-            return false;
-          } else if (drillFilter.type === 'band') {
-            const key = r.band && r.band !== '—' ? `${r.band}${r.jobLevel && r.jobLevel !== '—' ? ` · ${r.jobLevel}` : ''}` : (r.jobLevel || 'Unspecified');
-            if (key !== drillFilter.value) return false;
-          } else if (drillFilter.type === 'channel' && r.hiringChannel !== drillFilter.value) {
-            return false;
-          } else if (drillFilter.type === 'recruiter' && r.hiringRecruiter !== drillFilter.value) {
-            return false;
-          } else if (drillFilter.type === 'clawback' && !r.agencyClawbackRisk) {
-            return false;
-          } else if (drillFilter.type === 'salary' && r.salaryBracket !== drillFilter.value) {
-            return false;
-          }
-        }
-        if (q) {
-          const hay = norm(
-            `${r.empId} ${r.fullName} ${r.businessUnit} ${r.department} ${r.designation} ${r.directManager} ${r.deactivationReason} ${r.sepReasonEmp} ${r.sepReasonAdmin} ${r.salaryBracket} ${r.hiringChannel}`
-          );
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => String(b.exitDate || b.dor || '').localeCompare(String(a.exitDate || a.dor || '')));
-  }, [filteredExits, drillFilter, dateBasis, searchQuery]);
+    let list = Object.values(map).filter((x) => x.active > 0 || x.exits > 0);
+    if (demoTab === 'age') {
+      list.sort((a, b) => AGE_BAND_ORDER.indexOf(a.label) - AGE_BAND_ORDER.indexOf(b.label));
+    } else {
+      list.sort((a, b) => (b.active + b.exits) - (a.active + a.exits));
+      list = list.slice(0, 6);
+    }
 
-  const visibleTableRows = showAllRows ? tableRows : tableRows.slice(0, 25);
+    const maxSeg = Math.max(1, ...list.map((x) => Math.max(x.active, x.exits)));
+    return list.map((x) => {
+      const denom = x.active + x.exits;
+      return {
+        ...x,
+        activeBarPct: (x.active / maxSeg) * 100,
+        exitBarPct: (x.exits / maxSeg) * 100,
+        exitRatePct: denom > 0 ? Math.round((x.exits / denom) * 1000) / 10 : 0,
+      };
+    });
+  }, [filteredRoster, activeMonthSet, demoTab]);
 
-  const toggleDrill = (type, value, label) => {
-    setDrillFilter((prev) =>
-      prev && prev.type === type && prev.value === value ? null : { type, value, label }
-    );
-  };
-
-  const handleExportCsv = () => {
-    const headers = [
-      'Employee Id', 'Full Name', 'Business Unit', 'Department', 'Designation',
-      'Direct Manager', 'Employee Type', 'Band', 'Location', 'Salary Bracket',
-      'Date Of Joining', 'Date Of Resignation', 'Date Of Exit', 'Tenure (Days)',
-      'Notice (Days)', 'Exit Type', 'Deactivation Reason', 'Employee Reason',
-      'Admin Reason', 'Hiring Channel', 'Status',
-    ];
-    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [
-      headers.map(esc).join(','),
-      ...tableRows.map((r) =>
-        [
-          r.empId, r.fullName, r.businessUnit, r.department, r.designation,
-          r.directManager, r.empType, r.band, r.officeLocation, r.salaryBracket || '',
-          r.doj, r.dor, r.exitDate, r.tenureDays ?? '',
-          r.noticeDays ?? '', r.exitType, r.deactivationReason, r.sepReasonEmp,
-          r.sepReasonAdmin, r.hiringChannel || '', r.empStatus,
-        ].map(esc).join(',')
-      ),
-    ];
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `ta-attrition-${periodMode}-${todayIST()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const hasLocalFilter =
+    buFilter !== (selectedBu || 'all') ||
+    deptFilter !== 'all' ||
+    managerFilter !== 'all' ||
+    empTypeFilter !== 'all' ||
+    salaryFilter !== 'all';
 
   const cardBg = 'rgba(255, 255, 255, 0.03)';
   const subCardBg = 'rgba(15, 23, 42, 0.58)';
@@ -9418,13 +9467,32 @@ function AttritionAnalyticsSection({
   const rowBorder = '1px solid rgba(255, 255, 255, 0.055)';
   const textColor = '#f1f5f9';
   const mutedColor = '#94a3b8';
-  const stickyBg = '#0d1526';
   const headerBg = 'rgba(30, 41, 59, 0.78)';
 
+  const trendRows = monthlyMatrix.rows;
   const maxTrendBar = Math.max(
     5,
-    ...monthlyTrend.flatMap((m) => [m.joined, m.exits, m.resignations])
+    ...trendRows.flatMap((m) => [m.joiners, m.exits, m.resignations])
   );
+
+  const periodLabel =
+    periodMode === 'fy26_27'
+      ? 'FY 2026–27 YTD'
+      : periodMode === 'fy25_26'
+      ? 'FY 2025–26'
+      : 'Jun ’25 – Present';
+
+  const selectStyle = {
+    height: '36px',
+    padding: '0 10px',
+    borderRadius: '8px',
+    background: 'rgba(255,255,255,0.06)',
+    color: 'inherit',
+    border: `1px solid ${borderColor}`,
+    fontWeight: 600,
+    fontSize: '12px',
+    cursor: 'pointer',
+  };
 
   return (
     <section
@@ -9444,9 +9512,9 @@ function AttritionAnalyticsSection({
       }}
     >
       <style jsx>{`
-        .attr-kpi-grid {
+        .attr-kpi-grid-6 {
           display: grid;
-          grid-template-columns: repeat(5, minmax(0, 1fr));
+          grid-template-columns: repeat(6, minmax(0, 1fr));
           gap: 12px;
           margin-bottom: 18px;
         }
@@ -9456,56 +9524,66 @@ function AttritionAnalyticsSection({
           gap: 16px;
           margin-bottom: 16px;
         }
-        .attr-mid-grid {
+        .attr-bottom-grid {
           display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
+          grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
           gap: 16px;
-          margin-bottom: 16px;
+          margin-top: 16px;
         }
-        .attr-table {
+        .attr-hc-table {
           width: 100%;
           border-collapse: collapse;
           font-size: 12.5px;
+          font-variant-numeric: tabular-nums;
         }
-        .attr-table thead th {
+        .attr-hc-table thead th {
           background: ${headerBg};
           color: #94a3b8;
           font-weight: 700;
           font-size: 11px;
           text-transform: uppercase;
-          letter-spacing: 0.05em;
+          letter-spacing: 0.04em;
           padding: 10px 12px;
           border-bottom: 1px solid ${borderColor};
           white-space: nowrap;
+          text-align: right;
+        }
+        .attr-hc-table thead th:first-child {
           text-align: left;
         }
-        .attr-table tbody td {
+        .attr-hc-table tbody td,
+        .attr-hc-table tfoot td {
           padding: 9px 12px;
           border-bottom: ${rowBorder};
           white-space: nowrap;
+          text-align: right;
         }
-        .attr-table tbody tr:hover td {
-          background: rgba(56, 189, 248, 0.06);
+        .attr-hc-table tbody td:first-child,
+        .attr-hc-table tfoot td:first-child {
+          text-align: left;
         }
-        @media (max-width: 1200px) {
-          .attr-kpi-grid {
+        .attr-hc-table tbody tr:hover td {
+          filter: brightness(1.08);
+        }
+        @media (max-width: 1280px) {
+          .attr-kpi-grid-6 {
             grid-template-columns: repeat(3, minmax(0, 1fr));
           }
         }
         @media (max-width: 1024px) {
           .attr-top-charts,
-          .attr-mid-grid {
+          .attr-bottom-grid {
             grid-template-columns: minmax(0, 1fr);
           }
         }
-        @media (max-width: 680px) {
-          .attr-kpi-grid {
-            grid-template-columns: minmax(0, 1fr);
+        @media (max-width: 640px) {
+          .attr-kpi-grid-6 {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
           }
         }
       `}</style>
 
-      {/* Header & Controls */}
+      {/* Header & Specified Filters (BU, Department, Manager, Employee Type, Period) */}
       <div
         style={{
           display: 'flex',
@@ -9518,66 +9596,82 @@ function AttritionAnalyticsSection({
       >
         <div>
           <p className="kicker" style={{ marginBottom: '3px' }}>
-            Exit Diagnostics, Early Attrition &amp; Retention Hotspots
+            Workforce Headcount &amp; Retention Diagnostics
           </p>
           <h2 style={{ margin: 0, fontSize: '21px', letterSpacing: '-0.02em' }}>
-            Attrition &amp; Retention Analytics
+            Attrition &amp; Workforce Analytics
           </h2>
           <p className="muted" style={{ margin: '4px 0 0', fontSize: '12.5px' }}>
-            {selectedBu === 'all' ? 'All Business Units' : selectedBu} ·{' '}
-            {dateBasis === 'exit' ? 'Grouped by Exit Date' : 'Grouped by Resignation Date'} ·{' '}
-            Click any chart bar or hotspot row to filter the Exit Register below
+            {buFilter === 'all' ? 'All Business Units' : buFilter}
+            {deptFilter !== 'all' ? ` · ${deptFilter}` : ''}
+            {managerFilter !== 'all' ? ` · Mgr: ${managerFilter}` : ''}
+            {empTypeFilter !== 'all' ? ` · ${empTypeFilter}` : ''} · {periodLabel}
           </p>
         </div>
 
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              padding: '3px',
-              borderRadius: '8px',
-              background: 'rgba(255,255,255,0.06)',
-              border: `1px solid ${borderColor}`,
+          <select
+            value={buFilter}
+            onChange={(e) => {
+              setBuFilter(e.target.value);
+              setDeptFilter('all');
+              setManagerFilter('all');
             }}
+            aria-label="Filter by Business Unit"
+            style={selectStyle}
           >
-            {[
-              { id: 'exit', label: 'By Exit Date' },
-              { id: 'resignation', label: 'By Resignation Date' },
-            ].map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => setDateBasis(b.id)}
-                style={{
-                  padding: '5px 10px',
-                  borderRadius: '6px',
-                  border: 'none',
-                  fontSize: '12px',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                  background: dateBasis === b.id ? '#0284c7' : 'transparent',
-                  color: dateBasis === b.id ? '#ffffff' : '#cbd5e1',
-                }}
-              >
-                {b.label}
-              </button>
+            <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Business Unit: All</option>
+            {filterOptions.bus.map((b) => (
+              <option key={b} value={b} style={{ background: '#0f172a', color: '#fff' }}>{b}</option>
             ))}
-          </div>
+          </select>
+
+          <select
+            value={deptFilter}
+            onChange={(e) => {
+              setDeptFilter(e.target.value);
+              setManagerFilter('all');
+            }}
+            aria-label="Filter by Department"
+            style={selectStyle}
+          >
+            <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Department: All</option>
+            {filterOptions.depts.map((d) => (
+              <option key={d} value={d} style={{ background: '#0f172a', color: '#fff' }}>{d}</option>
+            ))}
+          </select>
+
+          <select
+            value={managerFilter}
+            onChange={(e) => setManagerFilter(e.target.value)}
+            aria-label="Filter by Manager"
+            style={selectStyle}
+          >
+            <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Manager: All</option>
+            {filterOptions.managers.map((m) => (
+              <option key={m} value={m} style={{ background: '#0f172a', color: '#fff' }}>{m}</option>
+            ))}
+          </select>
+
+          <select
+            value={empTypeFilter}
+            onChange={(e) => setEmpTypeFilter(e.target.value)}
+            aria-label="Filter by Employee Type"
+            style={selectStyle}
+          >
+            <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Emp Type: All</option>
+            {filterOptions.empTypes.map((t) => (
+              <option key={t} value={t} style={{ background: '#0f172a', color: '#fff' }}>{t}</option>
+            ))}
+          </select>
 
           <select
             value={periodMode}
             onChange={(e) => setPeriodMode(e.target.value)}
             aria-label="Select Attrition Period"
             style={{
-              height: '36px',
-              padding: '0 10px',
-              borderRadius: '8px',
-              background: 'rgba(255,255,255,0.06)',
-              color: 'inherit',
+              ...selectStyle,
               border: '1px solid rgba(234, 179, 8, 0.5)',
-              fontWeight: 600,
-              fontSize: '12px',
-              cursor: 'pointer',
             }}
           >
             <option value="fy26_27" style={{ background: '#0f172a', color: '#fff' }}>
@@ -9591,125 +9685,45 @@ function AttritionAnalyticsSection({
             </option>
           </select>
 
-          <select
-            value={exitTypeFilter}
-            onChange={(e) => setExitTypeFilter(e.target.value)}
-            aria-label="Filter by Exit Type"
-            style={{
-              height: '36px',
-              padding: '0 10px',
-              borderRadius: '8px',
-              background: 'rgba(255,255,255,0.06)',
-              color: 'inherit',
-              border: `1px solid ${borderColor}`,
-              fontWeight: 600,
-              fontSize: '12px',
-              cursor: 'pointer',
-            }}
-          >
-            <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Exit Type: All</option>
-            <option value="Voluntary" style={{ background: '#0f172a', color: '#fff' }}>Voluntary</option>
-            <option value="Involuntary" style={{ background: '#0f172a', color: '#fff' }}>Involuntary</option>
-          </select>
-
-          {filterOptions.empTypes.length > 0 && (
+          {filterOptions.hasSalaryData && (
             <select
-              value={empTypeFilter}
-              onChange={(e) => setEmpTypeFilter(e.target.value)}
-              aria-label="Filter by Employee Type"
-              style={{
-                height: '36px',
-                padding: '0 10px',
-                borderRadius: '8px',
-                background: 'rgba(255,255,255,0.06)',
-                color: 'inherit',
-                border: `1px solid ${borderColor}`,
-                fontWeight: 600,
-                fontSize: '12px',
-                cursor: 'pointer',
-              }}
+              value={salaryFilter}
+              onChange={(e) => setSalaryFilter(e.target.value)}
+              aria-label="Filter by Salary Bracket"
+              style={selectStyle}
             >
-              <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Emp Type: All</option>
-              {filterOptions.empTypes.map((t) => (
-                <option key={t} value={t} style={{ background: '#0f172a', color: '#fff' }}>{t}</option>
+              <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Salary Bracket: All</option>
+              {SALARY_BRACKETS.map((b) => (
+                <option key={b} value={b} style={{ background: '#0f172a', color: '#fff' }}>{b}</option>
               ))}
             </select>
           )}
 
-          {filterOptions.locations.length > 0 && (
-            <select
-              value={locationFilter}
-              onChange={(e) => setLocationFilter(e.target.value)}
-              aria-label="Filter by Location"
+          {hasLocalFilter && (
+            <button
+              type="button"
+              onClick={() => {
+                setBuFilter(selectedBu || 'all');
+                setDeptFilter('all');
+                setManagerFilter('all');
+                setEmpTypeFilter('all');
+                setSalaryFilter('all');
+              }}
               style={{
                 height: '36px',
                 padding: '0 10px',
                 borderRadius: '8px',
-                background: 'rgba(255,255,255,0.06)',
-                color: 'inherit',
-                border: `1px solid ${borderColor}`,
-                fontWeight: 600,
+                background: 'rgba(248, 113, 113, 0.14)',
+                border: '1px solid rgba(248, 113, 113, 0.4)',
+                color: '#fca5a5',
                 fontSize: '12px',
+                fontWeight: 700,
                 cursor: 'pointer',
               }}
             >
-              <option value="all" style={{ background: '#0f172a', color: '#fff' }}>Location: All</option>
-              {filterOptions.locations.map((loc) => (
-                <option key={loc} value={loc} style={{ background: '#0f172a', color: '#fff' }}>{loc}</option>
-              ))}
-            </select>
+              Reset
+            </button>
           )}
-
-          <select
-            value={salaryFilter}
-            onChange={(e) => setSalaryFilter(e.target.value)}
-            disabled={!filterOptions.hasSalaryData}
-            aria-label="Filter by Salary Bracket"
-            title={
-              filterOptions.hasSalaryData
-                ? 'Filter exits by Salary Bracket'
-                : 'Add Salary Bracket values in the Attrition tab to enable this filter'
-            }
-            style={{
-              height: '36px',
-              padding: '0 10px',
-              borderRadius: '8px',
-              background: 'rgba(255,255,255,0.06)',
-              color: filterOptions.hasSalaryData ? 'inherit' : mutedColor,
-              border: `1px solid ${borderColor}`,
-              fontWeight: 600,
-              fontSize: '12px',
-              opacity: filterOptions.hasSalaryData ? 1 : 0.55,
-              cursor: filterOptions.hasSalaryData ? 'pointer' : 'not-allowed',
-            }}
-          >
-            <option value="all" style={{ background: '#0f172a', color: '#fff' }}>
-              {filterOptions.hasSalaryData ? 'Salary Bracket: All' : 'Salary Bracket (No data yet)'}
-            </option>
-            {SALARY_BRACKETS.map((b) => (
-              <option key={b} value={b} style={{ background: '#0f172a', color: '#fff' }}>{b}</option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            disabled={tableRows.length === 0}
-            style={{
-              height: '36px',
-              padding: '0 12px',
-              borderRadius: '8px',
-              background: 'rgba(16, 185, 129, 0.14)',
-              border: '1px solid rgba(16, 185, 129, 0.45)',
-              color: '#34d399',
-              fontSize: '12px',
-              fontWeight: 700,
-              cursor: tableRows.length > 0 ? 'pointer' : 'not-allowed',
-              opacity: tableRows.length > 0 ? 1 : 0.45,
-            }}
-          >
-            Export CSV
-          </button>
         </div>
       </div>
 
@@ -9723,128 +9737,118 @@ function AttritionAnalyticsSection({
             border: `1px dashed ${borderColor}`,
           }}
         >
-          <h3 style={{ margin: '0 0 8px', fontSize: '16px' }}>No Attrition Data Published Yet</h3>
+          <h3 style={{ margin: '0 0 8px', fontSize: '16px' }}>No Employee Master / Attrition Data Published Yet</h3>
           <p style={{ margin: 0, fontSize: '13px', color: mutedColor }}>
-            Add an <code>Attrition</code> tab to your <strong>TA data</strong> Google Sheet with your exit headers and run{' '}
-            <strong>TA Dashboard → Publish now</strong> to populate this view.
+            Populate the <code>Attrition</code> tab in your <strong>TA data</strong> Google Sheet and run{' '}
+            <strong>TA Dashboard → Publish now</strong> to load this view.
           </p>
         </div>
       ) : (
         <>
-          {/* 5 Executive KPI Cards */}
-          <div className="attr-kpi-grid">
-            <div style={{ padding: '15px 16px', borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}` }}>
+          {/* 6 Executive KPI Cards */}
+          <div className="attr-kpi-grid-6">
+            <div style={{ padding: '14px 16px', borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, borderTop: '2px solid #94a3b8' }}>
+              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
+                Total Employees
+              </div>
+              <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', fontVariantNumeric: 'tabular-nums' }}>
+                {fmt(kpis.totalEmployees)}
+              </div>
+              <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
+                Full roster in selected filters
+              </div>
+            </div>
+
+            <div style={{ padding: '14px 16px', borderRadius: '12px', background: subCardBg, border: '1px solid rgba(16, 185, 129, 0.35)', borderTop: '2px solid #10b981' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
                 <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
-                  Total Exits
+                  Active Employees
                 </span>
-                {kpis.servingNotice > 0 && (
-                  <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: 'rgba(234, 179, 8, 0.14)', color: '#facc15', border: '1px solid rgba(250, 204, 21, 0.35)' }}>
-                    {fmt(kpis.servingNotice)} Serving Notice
-                  </span>
-                )}
+                <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '1px 7px', borderRadius: '999px', background: 'rgba(16, 185, 129, 0.16)', color: '#34d399' }}>
+                  {kpis.activeSharePct}%
+                </span>
               </div>
-              <div style={{ fontSize: '27px', fontWeight: 800, marginTop: '6px', fontVariantNumeric: 'tabular-nums' }}>
-                {fmt(kpis.totalExits)}
+              <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#34d399', fontVariantNumeric: 'tabular-nums' }}>
+                {fmt(kpis.activeCount)}
               </div>
               <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
-                In selected period &amp; filters
+                {kpis.servingNoticeCount > 0 ? `${fmt(kpis.servingNoticeCount)} serving notice` : 'Currently active workforce'}
               </div>
             </div>
 
-            <div style={{ padding: '15px 16px', borderRadius: '12px', background: subCardBg, border: '1px solid rgba(248, 113, 113, 0.38)' }}>
+            <div style={{ padding: '14px 16px', borderRadius: '12px', background: subCardBg, border: '1px solid rgba(248, 113, 113, 0.35)', borderTop: '2px solid #f87171' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
                 <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
-                  Infant Attrition (≤90d)
+                  Attrition Count
                 </span>
-                <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: 'rgba(248, 113, 113, 0.16)', color: '#f87171' }}>
-                  {kpis.infantPct}%
+                <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '1px 7px', borderRadius: '999px', background: 'rgba(248, 113, 113, 0.15)', color: '#fca5a5' }}>
+                  {fmt(kpis.infantCount)} ≤90d
                 </span>
               </div>
-              <div style={{ fontSize: '27px', fontWeight: 800, marginTop: '6px', color: '#f87171', fontVariantNumeric: 'tabular-nums' }}>
-                {fmt(kpis.infantTotal)}
+              <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#f87171', fontVariantNumeric: 'tabular-nums' }}>
+                {fmt(kpis.exitCount)}
               </div>
               <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
-                0–30d: <strong style={{ color: '#fca5a5' }}>{fmt(kpis.infant0to30)}</strong> · 31–90d:{' '}
-                <strong style={{ color: '#fdba74' }}>{fmt(kpis.infant31to90)}</strong>
+                {fmt(kpis.volCount)} Vol · {fmt(kpis.involCount)} Invol
               </div>
             </div>
 
-            <div style={{ padding: '15px 16px', borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}` }}>
-              <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
-                Voluntary vs Involuntary
+            <div style={{ padding: '14px 16px', borderRadius: '12px', background: subCardBg, border: '1px solid rgba(234, 179, 8, 0.38)', borderTop: '2px solid #eab308' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <span style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
+                  Attrition Rate %
+                </span>
+                <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '1px 7px', borderRadius: '999px', background: 'rgba(234, 179, 8, 0.16)', color: '#fde047' }}>
+                  Ann. {Math.round(kpis.annualisedPct)}%
+                </span>
               </div>
-              <div style={{ fontSize: '24px', fontWeight: 800, marginTop: '7px', fontVariantNumeric: 'tabular-nums' }}>
-                <span style={{ color: '#38bdf8' }}>{kpis.volPct}%</span>
-                <span style={{ color: mutedColor, fontSize: '16px', margin: '0 6px' }}>/</span>
-                <span style={{ color: '#f87171' }}>{kpis.involPct}%</span>
+              <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#fde047', fontVariantNumeric: 'tabular-nums' }}>
+                {kpis.attritionRatePct.toFixed(1)}%
               </div>
-              <div style={{ display: 'flex', height: '5px', borderRadius: '999px', overflow: 'hidden', background: 'rgba(255,255,255,0.08)', marginTop: '7px', gap: '2px' }}>
-                <div style={{ width: `${kpis.volPct}%`, background: '#38bdf8' }} />
-                <div style={{ width: `${kpis.involPct}%`, background: '#f87171' }} />
-              </div>
-              <div style={{ fontSize: '11px', color: mutedColor, marginTop: '4px' }}>
-                {fmt(kpis.voluntary)} Voluntary · {fmt(kpis.involuntary)} Involuntary
+              <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
+                Vol {kpis.volPct.toFixed(1)}% · Invol {kpis.involPct.toFixed(1)}%
               </div>
             </div>
 
-            <div style={{ padding: '15px 16px', borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}` }}>
+            <div style={{ padding: '14px 16px', borderRadius: '12px', background: subCardBg, border: '1px solid rgba(56, 189, 248, 0.32)', borderTop: '2px solid #38bdf8' }}>
               <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
-                Avg Tenure &amp; Notice
+                Mean Age (Active)
               </div>
-              <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#e2e8f0', fontVariantNumeric: 'tabular-nums' }}>
-                {formatTenureShort(kpis.avgTenureDays)}
+              <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#38bdf8', fontVariantNumeric: 'tabular-nums' }}>
+                {kpis.meanAgeActive !== null ? `${kpis.meanAgeActive.toFixed(1)} yrs` : '—'}
               </div>
               <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
-                Avg Notice Served:{' '}
-                <strong style={{ color: '#38bdf8' }}>
-                  {kpis.avgNoticeDays !== null ? `${kpis.avgNoticeDays}d` : '—'}
-                </strong>
+                Exited Mean: <strong>{kpis.meanAgeExited !== null ? `${kpis.meanAgeExited.toFixed(1)} yrs` : '—'}</strong>
               </div>
             </div>
 
-            <div
-              style={{
-                padding: '15px 16px',
-                borderRadius: '12px',
-                background: subCardBg,
-                border: `1px solid ${kpis.netFlow >= 0 ? 'rgba(52, 211, 153, 0.4)' : 'rgba(248, 113, 113, 0.4)'}`,
-              }}
-            >
+            <div style={{ padding: '14px 16px', borderRadius: '12px', background: subCardBg, border: '1px solid rgba(167, 139, 250, 0.35)', borderTop: '2px solid #a78bfa' }}>
               <div style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: mutedColor }}>
-                Net Headcount Flow
+                Mean Tenure (Active)
               </div>
-              <div
-                style={{
-                  fontSize: '27px',
-                  fontWeight: 800,
-                  marginTop: '6px',
-                  color: kpis.netFlow >= 0 ? '#34d399' : '#f87171',
-                  fontVariantNumeric: 'tabular-nums',
-                }}
-              >
-                {kpis.netFlow >= 0 ? `+${fmt(kpis.netFlow)}` : fmt(kpis.netFlow)}
+              <div style={{ fontSize: '26px', fontWeight: 800, marginTop: '6px', color: '#c4b5fd', fontVariantNumeric: 'tabular-nums' }}>
+                {kpis.meanTenureActiveMos !== null ? `${kpis.meanTenureActiveMos.toFixed(1)} mos` : '—'}
               </div>
               <div style={{ fontSize: '11.5px', color: mutedColor, marginTop: '4px' }}>
-                {fmt(kpis.totalJoined)} Joined vs {fmt(kpis.totalExits)} Exited
+                Exited Mean: <strong>{kpis.meanTenureExitedMos !== null ? `${kpis.meanTenureExitedMos.toFixed(1)} mos` : '—'}</strong>
               </div>
             </div>
           </div>
 
-          {/* Row 1: MoM Joinings vs Exits Trend + Tenure-at-Exit Distribution */}
+          {/* Row 1: Visual 1 (MoM Joinings vs Exits & Resignations) + Visual 2 (Tenure-at-Exit Distribution) */}
           <div className="attr-top-charts">
             <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px', minWidth: 0 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
                 <div>
                   <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>MoM Joinings vs. Exits &amp; Resignations</h3>
                   <span style={{ fontSize: '11.5px', color: mutedColor }}>
-                    Click a month column to filter the Exit Register
+                    Synced with active BU, Department, Manager &amp; Employee Type filters
                   </span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontSize: '11.5px', fontWeight: 600 }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#38bdf8' }}>
                     <span style={{ width: '9px', height: '9px', borderRadius: '2px', background: '#38bdf8' }} />
-                    Joinings
+                    Joiners
                   </span>
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', color: '#f87171' }}>
                     <span style={{ width: '9px', height: '9px', borderRadius: '2px', background: '#f87171' }} />
@@ -9857,22 +9861,19 @@ function AttritionAnalyticsSection({
                 </div>
               </div>
 
-              {hoveredMonthIdx !== null && monthlyTrend[hoveredMonthIdx] && (
+              {hoveredMonthIdx !== null && trendRows[hoveredMonthIdx] && (
                 <div style={{ fontSize: '11.5px', marginBottom: '6px', color: '#cbd5e1' }}>
-                  <strong>{monthlyTrend[hoveredMonthIdx].label}</strong> · Joined:{' '}
-                  <strong style={{ color: '#38bdf8' }}>{fmt(monthlyTrend[hoveredMonthIdx].joined)}</strong> · Exits:{' '}
-                  <strong style={{ color: '#f87171' }}>{fmt(monthlyTrend[hoveredMonthIdx].exits)}</strong> · Resignations:{' '}
-                  <strong style={{ color: '#facc15' }}>{fmt(monthlyTrend[hoveredMonthIdx].resignations)}</strong> · Net:{' '}
-                  <strong style={{ color: monthlyTrend[hoveredMonthIdx].joined - monthlyTrend[hoveredMonthIdx].exits >= 0 ? '#34d399' : '#f87171' }}>
-                    {monthlyTrend[hoveredMonthIdx].joined - monthlyTrend[hoveredMonthIdx].exits >= 0 ? '+' : ''}
-                    {fmt(monthlyTrend[hoveredMonthIdx].joined - monthlyTrend[hoveredMonthIdx].exits)}
-                  </strong>
+                  <strong>{trendRows[hoveredMonthIdx].longLabel}</strong> · Joiners:{' '}
+                  <strong style={{ color: '#38bdf8' }}>{fmt(trendRows[hoveredMonthIdx].joiners)}</strong> · Exits:{' '}
+                  <strong style={{ color: '#f87171' }}>{fmt(trendRows[hoveredMonthIdx].exits)}</strong> · Resignations:{' '}
+                  <strong style={{ color: '#facc15' }}>{fmt(trendRows[hoveredMonthIdx].resignations)}</strong> · Closing HC:{' '}
+                  <strong style={{ color: '#34d399' }}>{fmt(trendRows[hoveredMonthIdx].closingHc)}</strong>
                 </div>
               )}
 
               <div style={{ width: '100%', overflowX: 'auto' }}>
                 {(() => {
-                  const svgW = Math.max(600, monthlyTrend.length * 76);
+                  const svgW = Math.max(600, trendRows.length * 76);
                   const svgH = 225;
                   const padL = 36;
                   const padR = 16;
@@ -9880,14 +9881,13 @@ function AttritionAnalyticsSection({
                   const padB = 34;
                   const plotW = svgW - padL - padR;
                   const plotH = svgH - padT - padB;
-                  const colW = plotW / Math.max(1, monthlyTrend.length);
+                  const colW = plotW / Math.max(1, trendRows.length);
                   const barW = Math.min(22, colW * 0.34);
                   const yPos = (v) => padT + plotH - (v / maxTrendBar) * plotH;
 
-                  const resPts = monthlyTrend.map((m, idx) => ({
+                  const resPts = trendRows.map((m, idx) => ({
                     x: padL + idx * colW + colW / 2,
                     y: yPos(m.resignations),
-                    val: m.resignations,
                     month: m.month,
                   }));
                   const resPath = resPts
@@ -9911,22 +9911,13 @@ function AttritionAnalyticsSection({
                         );
                       })}
 
-                      {monthlyTrend.map((m, idx) => {
+                      {trendRows.map((m, idx) => {
                         const cx = padL + idx * colW + colW / 2;
-                        const jY = yPos(m.joined);
+                        const jY = yPos(m.joiners);
                         const eY = yPos(m.exits);
-                        const isSelected = drillFilter?.type === 'month' && drillFilter?.value === m.month;
 
                         return (
-                          <g
-                            key={m.month}
-                            style={{ cursor: 'pointer' }}
-                            onMouseEnter={() => setHoveredMonthIdx(idx)}
-                            onClick={() => toggleDrill('month', m.month, `Month: ${m.label}`)}
-                          >
-                            {isSelected && (
-                              <rect x={cx - colW / 2 + 2} y={padT} width={colW - 4} height={plotH} rx="6" fill="rgba(56, 189, 248, 0.1)" />
-                            )}
+                          <g key={m.month} onMouseEnter={() => setHoveredMonthIdx(idx)}>
                             <rect
                               x={cx - barW - 2}
                               y={jY}
@@ -9935,9 +9926,9 @@ function AttritionAnalyticsSection({
                               rx="3"
                               fill="rgba(56, 189, 248, 0.78)"
                             />
-                            {m.joined > 0 && (
+                            {m.joiners > 0 && (
                               <text x={cx - barW / 2 - 2} y={Math.max(12, jY - 4)} textAnchor="middle" fill="#38bdf8" fontSize="9.5" fontWeight="700">
-                                {m.joined}
+                                {m.joiners}
                               </text>
                             )}
                             <rect
@@ -9953,7 +9944,7 @@ function AttritionAnalyticsSection({
                                 {m.exits}
                               </text>
                             )}
-                            <text x={cx} y={svgH - 12} textAnchor="middle" fill={isSelected ? '#38bdf8' : mutedColor} fontSize="10.5" fontWeight={isSelected ? '700' : '500'}>
+                            <text x={cx} y={svgH - 12} textAnchor="middle" fill={mutedColor} fontSize="10.5" fontWeight="500">
                               {m.label}
                             </text>
                           </g>
@@ -9972,361 +9963,40 @@ function AttritionAnalyticsSection({
               </div>
             </div>
 
-            {/* Tenure-at-Exit Distribution */}
+            {/* Visual 2: Tenure-at-Exit Distribution */}
             <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Tenure-at-Exit Distribution</h3>
-                <span style={{ fontSize: '11.5px', color: mutedColor }}>Early attrition risk bands · click to filter</span>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '11px', marginTop: '14px' }}>
-                  {tenureDist.map((b) => {
-                    const active = drillFilter?.type === 'tenure' && drillFilter?.value === b.key;
-                    return (
-                      <div
-                        key={b.key}
-                        onClick={() => toggleDrill('tenure', b.key, `Tenure: ${b.label}`)}
-                        style={{
-                          cursor: 'pointer',
-                          padding: '4px 6px',
-                          borderRadius: '7px',
-                          background: active ? 'rgba(56, 189, 248, 0.12)' : 'transparent',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
-                          <span style={{ color: active ? '#ffffff' : '#cbd5e1', fontWeight: 600 }}>{b.label}</span>
-                          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-                            <strong style={{ color: b.color }}>{fmt(b.count)}</strong>{' '}
-                            <span style={{ color: mutedColor, fontSize: '11px' }}>({b.pct}%)</span>
-                          </span>
-                        </div>
-                        <div style={{ width: '100%', height: '7px', borderRadius: '999px', background: 'rgba(255,255,255,0.07)', overflow: 'hidden' }}>
-                          <div style={{ width: `${Math.min(100, b.pct)}%`, height: '100%', borderRadius: '999px', background: b.color }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Compact Demographics Footer */}
-              <div style={{ marginTop: '14px', paddingTop: '12px', borderTop: `1px solid ${borderColor}`, display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', fontSize: '11px' }}>
-                <span style={{ color: mutedColor, fontWeight: 700 }}>Demographics:</span>
-                {demographics.gender.slice(0, 3).map((g) => (
-                  <span key={g.label} style={{ padding: '2px 7px', borderRadius: '6px', background: 'rgba(255,255,255,0.05)', color: '#cbd5e1' }}>
-                    {g.label}: <strong>{g.pct}%</strong>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Tenure-at-Exit Distribution</h3>
+                    <span style={{ fontSize: '11.5px', color: mutedColor }}>Early attrition risk bands ({fmt(periodExits.length)} exits)</span>
+                  </div>
+                  <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '11px', fontWeight: 700, background: 'rgba(248, 113, 113, 0.15)', color: '#f87171', border: '1px solid rgba(248, 113, 113, 0.35)' }}>
+                    ≤90d: {periodExits.length > 0 ? ((kpis.infantCount / periodExits.length) * 100).toFixed(1) : '0.0'}%
                   </span>
-                ))}
-                {demographics.age.slice(0, 3).map((a) => (
-                  <span key={a.label} style={{ padding: '2px 7px', borderRadius: '6px', background: 'rgba(56, 189, 248, 0.08)', color: '#93c5fd' }}>
-                    Age {a.label}: <strong>{a.count}</strong>
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Row 2: Exit Reason Intelligence + Org & Manager Hotspots */}
-          <div className="attr-mid-grid">
-            <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Exit Reason Intelligence (Employee vs. Admin)</h3>
-                  <span style={{ fontSize: '11.5px', color: mutedColor }}>Blue = Employee Cited · Coral = Admin Recorded</span>
                 </div>
-                {kpis.mismatchCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => toggleDrill('mismatch', 'true', 'Reason Mismatches')}
-                    style={{
-                      padding: '3px 9px',
-                      borderRadius: '999px',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      cursor: 'pointer',
-                      background: drillFilter?.type === 'mismatch' ? 'rgba(248, 113, 113, 0.28)' : 'rgba(248, 113, 113, 0.14)',
-                      border: '1px solid rgba(248, 113, 113, 0.45)',
-                      color: '#fca5a5',
-                    }}
-                  >
-                    {fmt(kpis.mismatchCount)} Reason Mismatches
-                  </button>
-                )}
-              </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                {reasonComparison.map((item) => {
-                  const active = drillFilter?.type === 'reason' && drillFilter?.value === item.reason;
-                  return (
-                    <div
-                      key={item.reason}
-                      onClick={() => toggleDrill('reason', item.reason, `Reason: ${item.reason}`)}
-                      style={{
-                        cursor: 'pointer',
-                        padding: '5px 7px',
-                        borderRadius: '8px',
-                        background: active ? 'rgba(56, 189, 248, 0.12)' : 'transparent',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '12px', marginBottom: '5px' }}>
-                        <span style={{ fontWeight: 600, color: '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {item.reason}
-                        </span>
-                        <span style={{ fontSize: '11px', color: mutedColor, whiteSpace: 'nowrap' }}>
-                          Emp <strong style={{ color: '#38bdf8' }}>{fmt(item.emp)}</strong> ({item.empPct}%) · Admin{' '}
-                          <strong style={{ color: '#f87171' }}>{fmt(item.admin)}</strong> ({item.adminPct}%)
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '16px' }}>
+                  {tenureDist.map((b) => (
+                    <div key={b.key}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
+                        <span style={{ color: '#cbd5e1', fontWeight: 600 }}>{b.label}</span>
+                        <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                          <strong style={{ color: b.color }}>{fmt(b.count)}</strong>{' '}
+                          <span style={{ color: mutedColor, fontSize: '11px' }}>({b.pct}%)</span>
                         </span>
                       </div>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                        <div style={{ width: '100%', height: '5px', borderRadius: '999px', background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
-                          <div style={{ width: `${Math.min(100, item.empPct)}%`, height: '100%', background: '#38bdf8' }} />
-                        </div>
-                        <div style={{ width: '100%', height: '5px', borderRadius: '999px', background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
-                          <div style={{ width: `${Math.min(100, item.adminPct)}%`, height: '100%', background: '#f87171' }} />
-                        </div>
+                      <div style={{ width: '100%', height: '7px', borderRadius: '999px', background: 'rgba(255,255,255,0.07)', overflow: 'hidden' }}>
+                        <div style={{ width: `${Math.min(100, b.pct)}%`, height: '100%', borderRadius: '999px', background: b.color }} />
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Org &amp; Manager Hotspots</h3>
-                <div style={{ display: 'inline-flex', padding: '2px', borderRadius: '7px', background: 'rgba(255,255,255,0.05)', gap: '2px' }}>
-                  {[
-                    { id: 'department', label: 'Dept' },
-                    { id: 'manager', label: 'Manager' },
-                    { id: 'designation', label: 'Role' },
-                    { id: 'band', label: 'Band' },
-                  ].map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setHotspotTab(t.id)}
-                      style={{
-                        border: 'none',
-                        borderRadius: '5px',
-                        padding: '3px 8px',
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        background: hotspotTab === t.id ? '#059669' : 'transparent',
-                        color: hotspotTab === t.id ? '#ffffff' : mutedColor,
-                      }}
-                    >
-                      {t.label}
-                    </button>
                   ))}
                 </div>
               </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {hotspotRows.map((row) => {
-                  const active = drillFilter?.type === hotspotTab && drillFilter?.value === row.label;
-                  return (
-                    <div
-                      key={row.label}
-                      onClick={() => toggleDrill(hotspotTab, row.label, `${hotspotTab}: ${row.label}`)}
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: 'minmax(0, 1fr) 74px 84px 72px',
-                        alignItems: 'center',
-                        gap: '8px',
-                        padding: '7px 9px',
-                        borderRadius: '7px',
-                        cursor: 'pointer',
-                        background: active ? 'rgba(56, 189, 248, 0.14)' : 'rgba(255,255,255,0.02)',
-                        border: `1px solid ${active ? 'rgba(56, 189, 248, 0.4)' : 'rgba(255,255,255,0.04)'}`,
-                        fontSize: '12px',
-                      }}
-                    >
-                      <span style={{ fontWeight: 600, color: '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {row.label}
-                      </span>
-                      <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>
-                        {fmt(row.exits)} exits
-                      </span>
-                      <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: row.infant > 0 ? '#f87171' : mutedColor, fontSize: '11.5px', fontWeight: 600 }}>
-                        {fmt(row.infant)} ≤90d
-                      </span>
-                      <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', color: mutedColor, fontSize: '11px' }}>
-                        {formatTenureShort(row.avgTenureDays)}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
             </div>
           </div>
 
-          {/* Row 3: TA Quality-of-Hire + Attrition by Salary Bracket */}
-          <div className="attr-mid-grid">
-            <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>TA Quality-of-Hire Attribution</h3>
-                  <span style={{ fontSize: '11.5px', color: mutedColor }}>
-                    Auto-linked via Master Offered ({fmt(taQualityRows.linkedCount)} matched exits)
-                  </span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  {kpis.clawbackCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => toggleDrill('clawback', 'true', 'External Agency ≤90d Clawback')}
-                      style={{
-                        padding: '3px 9px',
-                        borderRadius: '999px',
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        background: 'rgba(234, 179, 8, 0.16)',
-                        border: '1px solid rgba(250, 204, 21, 0.45)',
-                        color: '#facc15',
-                      }}
-                    >
-                      Agency Clawback Alert ({fmt(kpis.clawbackCount)})
-                    </button>
-                  )}
-                  <div style={{ display: 'inline-flex', padding: '2px', borderRadius: '7px', background: 'rgba(255,255,255,0.05)', gap: '2px' }}>
-                    {[
-                      { id: 'channel', label: 'Channel' },
-                      { id: 'recruiter', label: 'Recruiter' },
-                    ].map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setTaViewTab(t.id)}
-                        style={{
-                          border: 'none',
-                          borderRadius: '5px',
-                          padding: '3px 8px',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          background: taViewTab === t.id ? '#0284c7' : 'transparent',
-                          color: taViewTab === t.id ? '#ffffff' : mutedColor,
-                        }}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {taQualityRows.rows.length === 0 ? (
-                <p style={{ margin: '18px 0 8px', fontSize: '12.5px', color: mutedColor }}>
-                  No exits in this filter matched records in <code>Master Offered</code> (matched by Email, Phone, or Name).
-                </p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
-                  {taQualityRows.rows.map((row) => {
-                    const active = drillFilter?.type === taViewTab && drillFilter?.value === row.label;
-                    return (
-                      <div
-                        key={row.label}
-                        onClick={() => toggleDrill(taViewTab, row.label, `${taViewTab}: ${row.label}`)}
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          alignItems: 'center',
-                          padding: '7px 10px',
-                          borderRadius: '7px',
-                          cursor: 'pointer',
-                          background: active ? 'rgba(56, 189, 248, 0.14)' : 'rgba(255,255,255,0.025)',
-                          border: `1px solid ${active ? 'rgba(56, 189, 248, 0.4)' : 'rgba(255,255,255,0.05)'}`,
-                          fontSize: '12px',
-                        }}
-                      >
-                        <span style={{ fontWeight: 600, color: '#e2e8f0' }}>{row.label}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontVariantNumeric: 'tabular-nums' }}>
-                          <span><strong>{fmt(row.exits)}</strong> exits</span>
-                          <span style={{ color: row.infant > 0 ? '#f87171' : mutedColor, fontWeight: 700 }}>
-                            {fmt(row.infant)} ≤90d
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Attrition by Salary Bracket (strictly from Attrition tab) */}
-            <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Attrition by Salary Bracket</h3>
-                  <span style={{ fontSize: '11.5px', color: mutedColor }}>
-                    Sourced directly from the <code>Salary Bracket</code> column in the Attrition tab
-                  </span>
-                </div>
-                {salaryDist.populated > 0 && (
-                  <span style={{ fontSize: '11px', color: '#38bdf8', fontWeight: 600 }}>
-                    {fmt(salaryDist.populated)} / {fmt(filteredExits.length)} tagged
-                  </span>
-                )}
-              </div>
-
-              {salaryDist.populated === 0 ? (
-                <div
-                  style={{
-                    padding: '24px 16px',
-                    borderRadius: '9px',
-                    background: 'rgba(255,255,255,0.02)',
-                    border: `1px dashed ${borderColor}`,
-                    textAlign: 'center',
-                  }}
-                >
-                  <div style={{ fontSize: '13px', fontWeight: 600, color: '#cbd5e1', marginBottom: '5px' }}>
-                    Salary Bracket Data Not Populated Yet
-                  </div>
-                  <div style={{ fontSize: '11.5px', color: mutedColor, lineHeight: 1.5 }}>
-                    Add values (<code>Up to 12 LPA</code>, <code>12-18 LPA</code>, <code>18-30 LPA</code>,{' '}
-                    <code>30-50 LPA</code>, <code>50-80 LPA</code>, <code>80+ LPA</code>) in the{' '}
-                    <code>Salary Bracket</code> column of the Attrition tab and publish to unlock this breakdown.
-                  </div>
-                </div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '9px' }}>
-                  {salaryDist.rows.map((item) => {
-                    const active = drillFilter?.type === 'salary' && drillFilter?.value === item.bracket;
-                    return (
-                      <div
-                        key={item.bracket}
-                        onClick={() => toggleDrill('salary', item.bracket, `Salary: ${item.bracket}`)}
-                        style={{
-                          cursor: 'pointer',
-                          padding: '4px 6px',
-                          borderRadius: '7px',
-                          background: active ? 'rgba(56, 189, 248, 0.12)' : 'transparent',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px' }}>
-                          <span style={{ fontWeight: 600, color: '#e2e8f0' }}>{item.bracket}</span>
-                          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-                            <strong style={{ color: '#a78bfa' }}>{fmt(item.count)}</strong>{' '}
-                            <span style={{ color: mutedColor, fontSize: '11px' }}>({item.pct}%)</span>
-                            {item.infant > 0 && (
-                              <span style={{ color: '#f87171', fontSize: '11px', marginLeft: '8px', fontWeight: 600 }}>
-                                · {fmt(item.infant)} ≤90d
-                              </span>
-                            )}
-                          </span>
-                        </div>
-                        <div style={{ width: '100%', height: '6px', borderRadius: '999px', background: 'rgba(255,255,255,0.07)', overflow: 'hidden' }}>
-                          <div style={{ width: `${Math.min(100, item.pct)}%`, height: '100%', borderRadius: '999px', background: '#a78bfa' }} />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Bottom: Searchable Exit Register Table */}
+          {/* Row 2: Visual 3 — Monthly Headcount & Attrition Rate Matrix */}
           <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, overflow: 'hidden' }}>
             <div
               style={{
@@ -10336,151 +10006,319 @@ function AttritionAnalyticsSection({
                 justifyContent: 'space-between',
                 alignItems: 'center',
                 flexWrap: 'wrap',
-                gap: '10px',
+                gap: '8px',
                 background: 'rgba(255,255,255,0.02)',
               }}
             >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Exit Register</h3>
-                <span style={{ fontSize: '12px', color: mutedColor }}>
-                  Showing {fmt(visibleTableRows.length)} of {fmt(tableRows.length)} exits
+              <div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Monthly Headcount &amp; Attrition Rate Matrix</h3>
+                <span style={{ fontSize: '11.5px', color: mutedColor }}>
+                  Closing HC = Opening HC + Joiners − Exits · Attrition % = Exits ÷ Avg HC · Annualised = Cumulative YTD Exits ÷ Avg HC × (12 ÷ Month #)
                 </span>
-                {drillFilter && (
-                  <button
-                    type="button"
-                    onClick={() => setDrillFilter(null)}
-                    style={{
-                      padding: '3px 9px',
-                      borderRadius: '999px',
-                      fontSize: '11px',
-                      fontWeight: 700,
-                      background: 'rgba(56, 189, 248, 0.16)',
-                      border: '1px solid rgba(56, 189, 248, 0.45)',
-                      color: '#38bdf8',
-                      cursor: 'pointer',
-                    }}
-                  >
-                    {drillFilter.label} ✕
-                  </button>
-                )}
               </div>
-
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search name, Emp ID, dept, manager, reason..."
-                style={{
-                  height: '34px',
-                  minWidth: '240px',
-                  padding: '0 12px',
-                  borderRadius: '8px',
-                  background: 'rgba(255,255,255,0.06)',
-                  border: `1px solid ${borderColor}`,
-                  color: textColor,
-                  fontSize: '12px',
-                }}
-              />
+              <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#38bdf8' }}>{periodLabel}</span>
             </div>
 
             <div className="table-scroll" style={{ width: '100%', overflowX: 'auto' }}>
-              <table className="attr-table">
+              <table className="attr-hc-table" style={{ minWidth: '940px' }}>
                 <thead>
                   <tr>
-                    <th style={{ position: 'sticky', left: 0, zIndex: 2, background: '#162033' }}>Emp ID</th>
-                    <th>Employee Name</th>
-                    <th>Business Unit</th>
-                    <th>Department</th>
-                    <th>Designation</th>
-                    <th>Direct Manager</th>
-                    <th>DOJ</th>
-                    <th>Exit Date</th>
-                    <th>Tenure</th>
-                    <th>Salary Bracket</th>
-                    <th>Deactivation Reason</th>
-                    <th>Employee Reason</th>
-                    <th>Admin Reason</th>
-                    <th>Channel</th>
-                    <th>Status</th>
+                    <th style={{ paddingLeft: '18px' }}>Month</th>
+                    <th>Opening HC</th>
+                    <th>Joiners</th>
+                    <th>Exits</th>
+                    <th>Closing HC</th>
+                    <th>Avg HC</th>
+                    <th>Attrition %</th>
+                    <th>Vol %</th>
+                    <th>Invol %</th>
+                    <th>Annualised</th>
+                    <th>Ann. Vol</th>
+                    <th style={{ paddingRight: '18px' }}>Ann. Invol</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleTableRows.map((r, idx) => (
-                    <tr key={`${r.empId}-${r.exitDate}-${idx}`}>
-                      <td style={{ position: 'sticky', left: 0, zIndex: 1, background: stickyBg, fontWeight: 600, color: '#94a3b8' }}>
-                        {r.empId}
-                      </td>
-                      <td style={{ fontWeight: 600, color: '#f8fafc' }}>{r.fullName}</td>
-                      <td>{r.businessUnit}</td>
-                      <td>{r.department}</td>
-                      <td>{r.designation}</td>
-                      <td>{r.directManager}</td>
-                      <td style={{ fontVariantNumeric: 'tabular-nums', color: mutedColor }}>{r.doj || '—'}</td>
-                      <td style={{ fontVariantNumeric: 'tabular-nums' }}>{r.exitDate || r.dor || '—'}</td>
-                      <td style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600, color: r.tenureDays !== null && r.tenureDays <= 90 ? '#f87171' : '#e2e8f0' }}>
-                        {formatTenureShort(r.tenureDays)}
-                      </td>
-                      <td>
-                        {r.salaryBracket ? (
-                          <span style={{ padding: '2px 7px', borderRadius: '6px', background: 'rgba(167, 139, 250, 0.14)', color: '#c4b5fd', fontSize: '11px', fontWeight: 600 }}>
-                            {r.salaryBracket}
-                          </span>
-                        ) : (
-                          <span style={{ color: mutedColor }}>—</span>
-                        )}
-                      </td>
-                      <td>{r.deactivationReason}</td>
-                      <td style={{ color: '#93c5fd' }}>{r.sepReasonEmp}</td>
-                      <td style={{ color: r.reasonMismatch ? '#fca5a5' : '#cbd5e1' }}>{r.sepReasonAdmin}</td>
-                      <td>
-                        {r.hiringChannel ? (
-                          <span style={{ color: r.agencyClawbackRisk ? '#facc15' : '#38bdf8', fontWeight: 600 }}>
-                            {r.hiringChannel}{r.agencyClawbackRisk ? ' ⚠' : ''}
-                          </span>
-                        ) : (
-                          <span style={{ color: mutedColor }}>—</span>
-                        )}
-                      </td>
-                      <td>
-                        <span
-                          style={{
-                            padding: '2px 8px',
-                            borderRadius: '999px',
-                            fontSize: '11px',
-                            fontWeight: 700,
-                            background: r.isServingNotice ? 'rgba(234, 179, 8, 0.16)' : 'rgba(148, 163, 184, 0.14)',
-                            color: r.isServingNotice ? '#facc15' : '#cbd5e1',
-                          }}
-                        >
-                          {r.empStatus}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
+                  {monthlyMatrix.rows.map((row) => {
+                    const attrHeat = getMonthlyAttrHeatStyle(row.attritionPct);
+                    const annHeat = getAnnualisedHeatStyle(row.annualisedPct);
+                    return (
+                      <tr key={row.month}>
+                        <td style={{ paddingLeft: '18px', fontWeight: 600, color: '#f8fafc' }}>{row.longLabel}</td>
+                        <td>{fmt(row.openingHc)}</td>
+                        <td style={{ color: '#38bdf8', fontWeight: 600 }}>{fmt(row.joiners)}</td>
+                        <td style={{ color: row.exits > 0 ? '#fca5a5' : mutedColor, fontWeight: 600 }}>{fmt(row.exits)}</td>
+                        <td style={{ fontWeight: 600 }}>{fmt(row.closingHc)}</td>
+                        <td style={{ color: mutedColor }}>{formatHcNum(row.avgHc)}</td>
+                        <td style={{ background: attrHeat.bg, color: attrHeat.color, fontWeight: 700 }}>
+                          {row.attritionPct.toFixed(1)}%
+                        </td>
+                        <td>{row.volPct.toFixed(1)}%</td>
+                        <td style={{ color: row.involPct > 0 ? '#fca5a5' : mutedColor }}>{row.involPct.toFixed(1)}%</td>
+                        <td style={{ background: annHeat.bg, color: annHeat.color, fontWeight: 700 }}>
+                          {Math.round(row.annualisedPct)}%
+                        </td>
+                        <td>{Math.round(row.annVolPct)}%</td>
+                        <td style={{ paddingRight: '18px', color: row.annInvolPct > 0 ? '#fca5a5' : mutedColor }}>
+                          {Math.round(row.annInvolPct)}%
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
+                <tfoot>
+                  <tr style={{ background: 'rgba(30, 41, 59, 0.85)', fontWeight: 800, borderTop: `1.5px solid ${borderColor}` }}>
+                    <td style={{ paddingLeft: '18px', color: '#f8fafc' }}>YTD</td>
+                    <td>{fmt(monthlyMatrix.ytd.openingHc)}</td>
+                    <td style={{ color: '#38bdf8' }}>{fmt(monthlyMatrix.ytd.joiners)}</td>
+                    <td style={{ color: '#f87171' }}>{fmt(monthlyMatrix.ytd.exits)}</td>
+                    <td style={{ color: '#34d399' }}>{fmt(monthlyMatrix.ytd.closingHc)}</td>
+                    <td>{monthlyMatrix.ytd.avgHc.toFixed(1)}</td>
+                    <td style={{ color: '#fde047' }}>{monthlyMatrix.ytd.attritionPct.toFixed(1)}%</td>
+                    <td>{monthlyMatrix.ytd.volPct.toFixed(1)}%</td>
+                    <td>{monthlyMatrix.ytd.involPct.toFixed(1)}%</td>
+                    <td style={{ color: '#38bdf8' }}>{Math.round(monthlyMatrix.ytd.annualisedPct)}%</td>
+                    <td>{Math.round(monthlyMatrix.ytd.annVolPct)}%</td>
+                    <td style={{ paddingRight: '18px' }}>{Math.round(monthlyMatrix.ytd.annInvolPct)}%</td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
+          </div>
 
-            {tableRows.length > 25 && (
-              <div style={{ padding: '10px 18px', textAlign: 'center', borderTop: `1px solid ${borderColor}` }}>
-                <button
-                  type="button"
-                  onClick={() => setShowAllRows((p) => !p)}
-                  style={{
-                    padding: '6px 14px',
-                    borderRadius: '7px',
-                    background: 'rgba(255,255,255,0.06)',
-                    border: `1px solid ${borderColor}`,
-                    color: '#38bdf8',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {showAllRows ? 'Show Top 25' : `Show All ${fmt(tableRows.length)} Exits`}
-                </button>
+          {/* Row 3: Visual 4A (True Attrition Rate % Leaderboard) + Visual 4C (Salary Bracket + Active vs Exited Demographics) */}
+          <div className="attr-bottom-grid">
+            {/* Visual 4A: True Attrition Rate % Leaderboard */}
+            <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px', display: 'flex', flexDirection: 'column' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Attrition Rate % Leaderboard</h3>
+                  <span style={{ fontSize: '11.5px', color: mutedColor }}>
+                    True exit rate relative to Active Headcount
+                  </span>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <div style={{ display: 'inline-flex', padding: '2px', borderRadius: '7px', background: 'rgba(255,255,255,0.05)', gap: '2px' }}>
+                    {[
+                      { id: 'department', label: 'Dept' },
+                      { id: 'businessUnit', label: 'BU' },
+                      { id: 'manager', label: 'Manager' },
+                      { id: 'band', label: 'Band' },
+                    ].map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setRateTab(t.id)}
+                        style={{
+                          border: 'none',
+                          borderRadius: '5px',
+                          padding: '3px 8px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          background: rateTab === t.id ? '#059669' : 'transparent',
+                          color: rateTab === t.id ? '#ffffff' : mutedColor,
+                        }}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRateSort((s) => (s === 'rate' ? 'exits' : 'rate'))}
+                    style={{
+                      padding: '3px 8px',
+                      borderRadius: '6px',
+                      border: `1px solid ${borderColor}`,
+                      background: 'rgba(255,255,255,0.04)',
+                      color: '#38bdf8',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    Sort: {rateSort === 'rate' ? 'Rate %' : 'Exits'}
+                  </button>
+                </div>
               </div>
-            )}
+
+              {attritionRateLeaderboard.length === 0 ? (
+                <p style={{ color: mutedColor, fontSize: '12.5px', margin: '18px 0' }}>No records for this selection.</p>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'minmax(0, 1.35fr) 62px 58px 56px 96px',
+                      gap: '8px',
+                      padding: '0 8px 4px',
+                      fontSize: '10.5px',
+                      fontWeight: 700,
+                      textTransform: 'uppercase',
+                      color: mutedColor,
+                      borderBottom: rowBorder,
+                    }}
+                  >
+                    <span>Group</span>
+                    <span style={{ textAlign: 'right' }}>Active</span>
+                    <span style={{ textAlign: 'right' }}>Exits</span>
+                    <span style={{ textAlign: 'right' }}>≤90d</span>
+                    <span style={{ textAlign: 'right' }}>Attr. Rate</span>
+                  </div>
+                  {attritionRateLeaderboard.map((row) => {
+                    const rateColor =
+                      row.ratePct >= 40 ? '#f87171' : row.ratePct >= 20 ? '#fbbf24' : '#34d399';
+                    return (
+                      <div
+                        key={row.label}
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'minmax(0, 1.35fr) 62px 58px 56px 96px',
+                          alignItems: 'center',
+                          gap: '8px',
+                          padding: '7px 8px',
+                          borderRadius: '7px',
+                          background: 'rgba(255,255,255,0.025)',
+                          border: '1px solid rgba(255,255,255,0.045)',
+                          fontSize: '12px',
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        <span style={{ fontWeight: 600, color: '#e2e8f0', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {row.label}
+                        </span>
+                        <span style={{ textAlign: 'right', color: '#38bdf8', fontWeight: 600 }}>{fmt(row.active)}</span>
+                        <span style={{ textAlign: 'right', fontWeight: 700 }}>{fmt(row.exits)}</span>
+                        <span style={{ textAlign: 'right', color: row.infant > 0 ? '#fca5a5' : mutedColor, fontSize: '11.5px' }}>
+                          {fmt(row.infant)}
+                        </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '3px' }}>
+                          <strong style={{ color: rateColor }}>{row.ratePct.toFixed(1)}%</strong>
+                          <div style={{ width: '68px', height: '4px', borderRadius: '999px', background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+                            <div style={{ width: `${Math.min(100, row.ratePct)}%`, height: '100%', background: rateColor }} />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Visual 4C: Stacked Salary Bracket + Active vs Exited Demographics */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              {/* Salary Bracket Card */}
+              <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Attrition by Salary Bracket</h3>
+                    <span style={{ fontSize: '11.5px', color: mutedColor }}>
+                      Sourced directly from <code>Salary Bracket</code> in the Attrition tab
+                    </span>
+                  </div>
+                  {salaryDist.populated > 0 && (
+                    <span style={{ fontSize: '11px', color: '#a78bfa', fontWeight: 600 }}>
+                      {fmt(salaryDist.populated)} tagged
+                    </span>
+                  )}
+                </div>
+
+                {salaryDist.populated === 0 ? (
+                  <div
+                    style={{
+                      padding: '18px 14px',
+                      borderRadius: '9px',
+                      background: 'rgba(255,255,255,0.02)',
+                      border: `1px dashed ${borderColor}`,
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#cbd5e1', marginBottom: '4px' }}>
+                      Salary Bracket Data Not Populated Yet
+                    </div>
+                    <div style={{ fontSize: '11px', color: mutedColor, lineHeight: 1.5 }}>
+                      Add values (<code>Up to 12 LPA</code> through <code>80+ LPA</code>) in the{' '}
+                      <code>Salary Bracket</code> column and publish to unlock Active HC vs. Exit Rate per band.
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {salaryDist.rows.map((item) => (
+                      <div key={item.bracket}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '3px', fontVariantNumeric: 'tabular-nums' }}>
+                          <span style={{ fontWeight: 600, color: '#e2e8f0' }}>{item.bracket}</span>
+                          <span>
+                            <span style={{ color: '#38bdf8' }}>{fmt(item.active)} active</span> ·{' '}
+                            <strong style={{ color: '#f87171' }}>{fmt(item.exits)} exits</strong>{' '}
+                            <span style={{ color: '#c4b5fd', fontWeight: 700 }}>({item.ratePct}%)</span>
+                          </span>
+                        </div>
+                        <div style={{ width: '100%', height: '6px', borderRadius: '999px', background: 'rgba(255,255,255,0.07)', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.min(100, item.ratePct)}%`, height: '100%', borderRadius: '999px', background: '#a78bfa' }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Active vs Exited Demographics Split */}
+              <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, padding: '16px 18px', flex: 1 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Workforce Demographics Split</h3>
+                    <span style={{ fontSize: '11.5px', color: mutedColor }}>Cyan = Active HC · Coral = Period Exits</span>
+                  </div>
+                  <div style={{ display: 'inline-flex', padding: '2px', borderRadius: '7px', background: 'rgba(255,255,255,0.05)', gap: '2px' }}>
+                    {[
+                      { id: 'age', label: 'Age Band' },
+                      { id: 'gender', label: 'Gender' },
+                      { id: 'location', label: 'Location' },
+                    ].map((t) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setDemoTab(t.id)}
+                        style={{
+                          border: 'none',
+                          borderRadius: '5px',
+                          padding: '3px 8px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          background: demoTab === t.id ? '#0284c7' : 'transparent',
+                          color: demoTab === t.id ? '#ffffff' : mutedColor,
+                        }}
+                      >
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  {demographicsSplit.map((seg) => (
+                    <div key={seg.label}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '4px', fontVariantNumeric: 'tabular-nums' }}>
+                        <span style={{ fontWeight: 600, color: '#e2e8f0' }}>{seg.label}</span>
+                        <span style={{ fontSize: '11.5px', color: mutedColor }}>
+                          Active <strong style={{ color: '#38bdf8' }}>{fmt(seg.active)}</strong> · Exits{' '}
+                          <strong style={{ color: '#f87171' }}>{fmt(seg.exits)}</strong> ({seg.exitRatePct}%)
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                        <div style={{ width: '100%', height: '5px', borderRadius: '999px', background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.min(100, seg.activeBarPct)}%`, height: '100%', background: '#38bdf8' }} />
+                        </div>
+                        <div style={{ width: '100%', height: '5px', borderRadius: '999px', background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
+                          <div style={{ width: `${Math.min(100, seg.exitBarPct)}%`, height: '100%', background: '#f87171' }} />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
           </div>
         </>
       )}
