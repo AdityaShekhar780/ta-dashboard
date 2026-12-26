@@ -9996,7 +9996,7 @@ function AttritionAnalyticsSection({
             </div>
           </div>
 
-          {/* Row 2: Visual 3 — Monthly Headcount & Attrition Rate Matrix */}
+         {/* Row 2: Visual 3 — Monthly Headcount & Attrition Rate Matrix */}
           <div style={{ borderRadius: '12px', background: subCardBg, border: `1px solid ${borderColor}`, overflow: 'hidden' }}>
             <div
               style={{
@@ -10013,14 +10013,14 @@ function AttritionAnalyticsSection({
               <div>
                 <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 700 }}>Monthly Headcount &amp; Attrition Rate Matrix</h3>
                 <span style={{ fontSize: '11.5px', color: mutedColor }}>
-                  Closing HC = Opening HC + Joiners − Exits · Attrition % = Exits ÷ Avg HC · Annualised = Cumulative YTD Exits ÷ Avg HC × (12 ÷ Month #)
+                  Closing HC = Opening HC + Joiners − Exits · Attrition % = Exits ÷ Avg HC
                 </span>
               </div>
               <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#38bdf8' }}>{periodLabel}</span>
             </div>
 
             <div className="table-scroll" style={{ width: '100%', overflowX: 'auto' }}>
-              <table className="attr-hc-table" style={{ minWidth: '940px' }}>
+              <table className="attr-hc-table" style={{ minWidth: '620px' }}>
                 <thead>
                   <tr>
                     <th style={{ paddingLeft: '18px' }}>Month</th>
@@ -10029,18 +10029,12 @@ function AttritionAnalyticsSection({
                     <th>Exits</th>
                     <th>Closing HC</th>
                     <th>Avg HC</th>
-                    <th>Attrition %</th>
-                    <th>Vol %</th>
-                    <th>Invol %</th>
-                    <th>Annualised</th>
-                    <th>Ann. Vol</th>
-                    <th style={{ paddingRight: '18px' }}>Ann. Invol</th>
+                    <th style={{ paddingRight: '18px' }}>Attrition %</th>
                   </tr>
                 </thead>
                 <tbody>
                   {monthlyMatrix.rows.map((row) => {
                     const attrHeat = getMonthlyAttrHeatStyle(row.attritionPct);
-                    const annHeat = getAnnualisedHeatStyle(row.annualisedPct);
                     return (
                       <tr key={row.month}>
                         <td style={{ paddingLeft: '18px', fontWeight: 600, color: '#f8fafc' }}>{row.longLabel}</td>
@@ -10049,17 +10043,8 @@ function AttritionAnalyticsSection({
                         <td style={{ color: row.exits > 0 ? '#fca5a5' : mutedColor, fontWeight: 600 }}>{fmt(row.exits)}</td>
                         <td style={{ fontWeight: 600 }}>{fmt(row.closingHc)}</td>
                         <td style={{ color: mutedColor }}>{formatHcNum(row.avgHc)}</td>
-                        <td style={{ background: attrHeat.bg, color: attrHeat.color, fontWeight: 700 }}>
+                        <td style={{ paddingRight: '18px', background: attrHeat.bg, color: attrHeat.color, fontWeight: 700 }}>
                           {row.attritionPct.toFixed(1)}%
-                        </td>
-                        <td>{row.volPct.toFixed(1)}%</td>
-                        <td style={{ color: row.involPct > 0 ? '#fca5a5' : mutedColor }}>{row.involPct.toFixed(1)}%</td>
-                        <td style={{ background: annHeat.bg, color: annHeat.color, fontWeight: 700 }}>
-                          {Math.round(row.annualisedPct)}%
-                        </td>
-                        <td>{Math.round(row.annVolPct)}%</td>
-                        <td style={{ paddingRight: '18px', color: row.annInvolPct > 0 ? '#fca5a5' : mutedColor }}>
-                          {Math.round(row.annInvolPct)}%
                         </td>
                       </tr>
                     );
@@ -10073,12 +10058,7 @@ function AttritionAnalyticsSection({
                     <td style={{ color: '#f87171' }}>{fmt(monthlyMatrix.ytd.exits)}</td>
                     <td style={{ color: '#34d399' }}>{fmt(monthlyMatrix.ytd.closingHc)}</td>
                     <td>{monthlyMatrix.ytd.avgHc.toFixed(1)}</td>
-                    <td style={{ color: '#fde047' }}>{monthlyMatrix.ytd.attritionPct.toFixed(1)}%</td>
-                    <td>{monthlyMatrix.ytd.volPct.toFixed(1)}%</td>
-                    <td>{monthlyMatrix.ytd.involPct.toFixed(1)}%</td>
-                    <td style={{ color: '#38bdf8' }}>{Math.round(monthlyMatrix.ytd.annualisedPct)}%</td>
-                    <td>{Math.round(monthlyMatrix.ytd.annVolPct)}%</td>
-                    <td style={{ paddingRight: '18px' }}>{Math.round(monthlyMatrix.ytd.annInvolPct)}%</td>
+                    <td style={{ paddingRight: '18px', color: '#fde047' }}>{monthlyMatrix.ytd.attritionPct.toFixed(1)}%</td>
                   </tr>
                 </tfoot>
               </table>
