@@ -2816,7 +2816,14 @@ function shortMonthLabel_(ym) {
   return `${MONTH_NAMES[(m - 1) % 12]} ’${String(y).slice(-2)}`;
 }
 
-function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFunnel }) {
+function ConversionTickerGroup({
+  funnelAnalytics,
+  attritionData,
+  unitKey = 'overall',
+  selectedBu = 'all',
+  onJumpToFunnel,
+  onOpenAttrition,
+}) {
   const currCalendarYm = useMemo(() => todayIST().slice(0, 7), []);
   // Benchmark to compare Current Month against: 'overall' | 'fy25_26' | 'fy26_27'
   const [benchmarkScope, setBenchmarkScope] = useState('overall');
@@ -2870,6 +2877,78 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
     };
   }, [monthlyMap, currCalendarYm, benchmarkScope]);
 
+  // Monthly Attrition %: Current Month (Exits ÷ Avg HC) vs Benchmark Monthly Avg %
+  const attritionMetrics = useMemo(() => {
+    const records = Array.isArray(attritionData?.records) ? attritionData.records : [];
+    const scoped = records.filter((r) => {
+      if (unitKey && unitKey !== 'overall' && r.unitKey && r.unitKey !== unitKey) return false;
+      if (selectedBu && selectedBu !== 'all' && r.businessUnit !== selectedBu) return false;
+      return true;
+    });
+
+    const endYm = currCalendarYm >= '2025-06' ? currCalendarYm : '2025-06';
+    const allMonths = generateMonthSequence('2025-06', endYm);
+    if (allMonths.length === 0 || scoped.length === 0) {
+      return { currRate: null, benchRate: null, diffPp: null, currExits: 0, currAvgHc: 0, benchMonths: 0 };
+    }
+
+    const startYm = allMonths[0];
+    const monthSet = new Set(allMonths);
+    let runningHc = 0;
+    const joinersByYm = {};
+    const exitsByYm = {};
+
+    scoped.forEach((r) => {
+      const joinedBefore = !r.dojYm || r.dojYm < startYm;
+      const exitedBefore = Boolean(r.isExited && r.exitYm && r.exitYm < startYm);
+      if (joinedBefore && !exitedBefore) runningHc++;
+
+      if (r.dojYm && monthSet.has(r.dojYm)) {
+        joinersByYm[r.dojYm] = (joinersByYm[r.dojYm] || 0) + 1;
+      }
+      if (r.isExited && r.exitYm && monthSet.has(r.exitYm)) {
+        exitsByYm[r.exitYm] = (exitsByYm[r.exitYm] || 0) + 1;
+      }
+    });
+
+    const monthlyStats = allMonths.map((ym) => {
+      const openingHc = runningHc;
+      const joiners = joinersByYm[ym] || 0;
+      const exits = exitsByYm[ym] || 0;
+      const closingHc = Math.max(0, openingHc + joiners - exits);
+      const avgHc = (openingHc + closingHc) / 2;
+      runningHc = closingHc;
+      return {
+        ym,
+        exits,
+        avgHc,
+        rate: avgHc > 0 ? (exits / avgHc) * 100 : null,
+      };
+    });
+
+    const currRow = monthlyStats.find((m) => m.ym === currCalendarYm) || null;
+    const benchRows = monthlyStats.filter(
+      (m) => m.rate !== null && (benchmarkScope === 'overall' || getFyForYm_(m.ym) === benchmarkScope)
+    );
+
+    const currRate = currRow ? currRow.rate : null;
+    const benchRate =
+      benchRows.length > 0
+        ? benchRows.reduce((sum, m) => sum + m.rate, 0) / benchRows.length
+        : null;
+    const diffPp =
+      currRate !== null && benchRate !== null ? currRate - benchRate : null;
+
+    return {
+      currRate,
+      benchRate,
+      diffPp,
+      currExits: currRow ? currRow.exits : 0,
+      currAvgHc: currRow ? currRow.avgHc : 0,
+      benchMonths: benchRows.length,
+    };
+  }, [attritionData, unitKey, selectedBu, currCalendarYm, benchmarkScope]);
+
   const benchLabel =
     benchmarkScope === 'fy25_26'
       ? 'FY25-26'
@@ -2879,36 +2958,28 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
 
   const currMonthText = shortMonthLabel_(currCalendarYm);
 
-  const renderBadge = ({ title, unitTag, m, numLabel, denLabel }) => {
+  const renderBadge = ({ title, m, tooltip, onClick, invertDelta = false }) => {
     const hasCurr = m.currRate !== null;
     const hasBench = m.benchRate !== null;
     const hasDelta = m.diffPp !== null;
-    const isUp = hasDelta && m.diffPp >= 0;
-    const deltaColor = !hasDelta ? '#64748b' : isUp ? '#10b981' : '#f87171';
+    const isUp = hasDelta && m.diffPp > 0;
+    const isFlat = hasDelta && Math.abs(m.diffPp) < 0.05;
+    const isGood = hasDelta && (invertDelta ? m.diffPp <= 0 : m.diffPp >= 0);
+    const deltaColor = !hasDelta || isFlat ? '#94a3b8' : isGood ? '#10b981' : '#f87171';
 
-    const rateText = hasCurr ? `${m.currRate.toFixed(1)}%` : '—';
-    const deltaText = hasDelta
-      ? `${isUp ? '+' : ''}${m.diffPp.toFixed(1)}% ${isUp ? '↑' : '↓'}`
-      : '—';
+    const deltaText = !hasDelta
+      ? '—'
+      : isFlat
+      ? '0.0%'
+      : `${isUp ? '+' : ''}${m.diffPp.toFixed(1)}% ${isUp ? '↑' : '↓'}`;
     const compareText = hasBench
       ? `vs ${benchLabel} ${m.benchRate.toFixed(1)}%`
       : `vs ${benchLabel} —`;
 
-    const tooltip = [
-      `Current (${currMonthText}): ${fmt(m.cNum)} ${numLabel} / ${fmt(m.cDen)} ${denLabel} (${rateText})`,
-      `${benchLabel}: ${fmt(m.bNum)} ${numLabel} / ${fmt(m.bDen)} ${denLabel} (${
-        hasBench ? `${m.benchRate.toFixed(1)}%` : '—'
-      })`,
-      hasDelta ? `Diff vs ${benchLabel}: ${isUp ? '+' : ''}${m.diffPp.toFixed(1)} pp` : null,
-      'Click to jump to Stage-Wise Funnel',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-
     return (
       <button
         type="button"
-        onClick={onJumpToFunnel}
+        onClick={onClick}
         title={tooltip}
         className="opt6-ticker-badge"
       >
@@ -2931,24 +3002,62 @@ function ConversionTickerGroup({ funnelAnalytics, selectedBu = 'all', onJumpToFu
     );
   };
 
+  const makeConvTooltip = (m, numLabel, denLabel) => {
+    const rateText = m.currRate !== null ? `${m.currRate.toFixed(1)}%` : '—';
+    const benchText = m.benchRate !== null ? `${m.benchRate.toFixed(1)}%` : '—';
+    return [
+      `Current (${currMonthText}): ${fmt(m.cNum)} ${numLabel} / ${fmt(m.cDen)} ${denLabel} (${rateText})`,
+      `${benchLabel}: ${fmt(m.bNum)} ${numLabel} / ${fmt(m.bDen)} ${denLabel} (${benchText})`,
+      m.diffPp !== null ? `Diff vs ${benchLabel}: ${m.diffPp > 0 ? '+' : ''}${m.diffPp.toFixed(1)} pp` : null,
+      'Click to jump to Stage-Wise Funnel',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  };
+
+  const attritionTooltip = [
+    `Current (${currMonthText}): ${fmt(attritionMetrics.currExits)} exits / ${formatHcNum(attritionMetrics.currAvgHc)} avg HC (${
+      attritionMetrics.currRate !== null ? `${attritionMetrics.currRate.toFixed(1)}%` : '—'
+    })`,
+    `${benchLabel} Avg: ${
+      attritionMetrics.benchRate !== null
+        ? `${attritionMetrics.benchRate.toFixed(1)}%/mo (${attritionMetrics.benchMonths} mos)`
+        : '—'
+    }`,
+    attritionMetrics.diffPp !== null
+      ? `Diff vs ${benchLabel}: ${attritionMetrics.diffPp > 0 ? '+' : ''}${attritionMetrics.diffPp.toFixed(1)} pp`
+      : null,
+    'Click to view Attrition breakdown',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
   return (
-    <div className="opt6-ticker-shell" aria-label="Current month vs Overall and FY conversion tickers">
+    <div className="opt6-ticker-shell" aria-label="Current month vs Overall and FY conversion and attrition tickers">
       {renderBadge({
         title: 'RESUME SHORTLIST → OFFER',
-        unitTag: 'CONV',
         m: metrics.resumeToOffer,
-        numLabel: 'offers',
-        denLabel: 'resume shortlists',
+        tooltip: makeConvTooltip(metrics.resumeToOffer, 'offers', 'resume shortlists'),
+        onClick: onJumpToFunnel,
       })}
 
       <div className="opt6-ticker-divider" />
 
       {renderBadge({
         title: 'OFFER → JOIN',
-        unitTag: 'RATIO',
         m: metrics.offerToJoin,
-        numLabel: 'joined',
-        denLabel: 'offered',
+        tooltip: makeConvTooltip(metrics.offerToJoin, 'joined', 'offered'),
+        onClick: onJumpToFunnel,
+      })}
+
+      <div className="opt6-ticker-divider" />
+
+      {renderBadge({
+        title: 'ATTRITION RATE',
+        m: attritionMetrics,
+        tooltip: attritionTooltip,
+        onClick: onOpenAttrition,
+        invertDelta: true,
       })}
 
       <div className="opt6-ticker-divider" />
@@ -12254,12 +12363,12 @@ export default function Dashboard({ unitKey = 'overall' }) {
              inset 0 1px 0 rgba(255, 255, 255, 0.07),
              0 6px 20px rgba(0, 0, 0, 0.28);
          }
-            .opt6-ticker-badge {
+.opt6-ticker-badge {
               display: flex;
               flex-direction: column;
               gap: 3px;
-              min-width: 158px;
-              padding: 5px 10px;
+              min-width: 142px;
+              padding: 4px 8px;
               border-radius: 7px;
               border: 1px solid transparent;
               background: transparent;
@@ -12277,7 +12386,7 @@ export default function Dashboard({ unitKey = 'overall' }) {
               display: flex;
               align-items: baseline;
               justify-content: space-between;
-              gap: 10px;
+              gap: 7px;
               width: 100%;
             }
             .opt6-ticker-label {
@@ -13017,10 +13126,11 @@ table.bu-table,
                   )}
                 </div>
 
-                {data && (
+{data && (
                   <ConversionTickerGroup
                     funnelAnalytics={data.funnelAnalytics}
-                    momSeries={data.momSeries || []}
+                    attritionData={data.attrition}
+                    unitKey={activeUnit}
                     selectedBu={bu}
                     onJumpToFunnel={() => {
                       setMainSectionTab('reports');
@@ -13029,6 +13139,7 @@ table.bu-table,
                         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
                       }, 60);
                     }}
+                    onOpenAttrition={() => setShowCurrentAttritionModal(true)}
                   />
                 )}
               </div>
