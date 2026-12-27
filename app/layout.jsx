@@ -25,6 +25,11 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata = {
   title: 'Talent Acquisition Dashboard',
   description: "Masters' Union & TETR Talent Acquisition Analytics",
+  icons: {
+    icon: [{ url: '/favicon.png?v=2', type: 'image/png' }],
+    shortcut: '/favicon.png?v=2',
+    apple: '/favicon.png?v=2',
+  },
 };
 
 export default function RootLayout({ children }) {
