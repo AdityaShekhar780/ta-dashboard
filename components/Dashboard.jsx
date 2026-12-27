@@ -9732,13 +9732,462 @@ function DailyReportSection({ dailyReport }) {
 
 /* ---------- small chart pieces & expandable rows ---------- */
 
-function MetricCellButton({ value, onClick }) {
+const PILL_VARIANTS = {
+  yetToOffer: {
+    bg: 'rgba(129, 140, 248, 0.14)',
+    border: 'rgba(129, 140, 248, 0.45)',
+    color: '#a5b4fc',
+  },
+  offered: {
+    bg: 'rgba(56, 189, 248, 0.14)',
+    border: 'rgba(56, 189, 248, 0.45)',
+    color: '#38bdf8',
+  },
+  joined: {
+    bg: 'rgba(16, 185, 129, 0.16)',
+    border: 'rgba(16, 185, 129, 0.48)',
+    color: '#34d399',
+  },
+};
+
+function MetricCellButton({ value, onClick, variant = 'offered' }) {
   const numVal = Number(value) || 0;
-  if (numVal <= 0) return <span>{fmt(numVal)}</span>;
+  if (numVal <= 0) {
+    return <span className="bu-zero">0</span>;
+  }
+  const st = PILL_VARIANTS[variant] || PILL_VARIANTS.offered;
   return (
-    <button type="button" onClick={(e) => { e.stopPropagation(); onClick(); }} title="Click to view candidate details" style={{ display: 'inline-block', background: 'rgba(56, 189, 248, 0.16)', border: '1px solid #38bdf8', borderRadius: '6px', padding: '2px 9px', color: '#38bdf8', fontWeight: 700, fontSize: '13px', cursor: 'pointer' }}>
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      title="Click to view candidate details"
+      className="bu-metric-pill"
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        minWidth: '30px',
+        background: st.bg,
+        border: `1px solid ${st.border}`,
+        borderRadius: '6px',
+        padding: '2px 9px',
+        color: st.color,
+        fontWeight: 700,
+        fontSize: '12.5px',
+        fontVariantNumeric: 'tabular-nums',
+        cursor: 'pointer',
+        transition: 'transform 0.14s ease, filter 0.14s ease',
+      }}
+    >
       {fmt(numVal)}
     </button>
+  );
+}
+
+function BuChevron({ open }) {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={`bu-chevron${open ? ' open' : ''}`}
+    >
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  );
+}
+
+function FulfillmentCell({ joined = 0, offered = 0, total = 0, isSubtotal = false }) {
+  const tot = Number(total) || 0;
+  const j = Number(joined) || 0;
+  const o = Number(offered) || 0;
+  if (tot <= 0) {
+    return <span className="bu-zero">—</span>;
+  }
+  const joinedPct = Math.min(100, (j / tot) * 100);
+  const offeredPct = Math.min(100 - joinedPct, (o / tot) * 100);
+  const totalPct = Math.min(100, ((j + o) / tot) * 100);
+  const pctColor =
+    totalPct >= 60 ? '#34d399' : totalPct >= 35 ? '#38bdf8' : '#cbd5e1';
+
+  return (
+    <div
+      title={`Joined: ${fmt(j)} (${joinedPct.toFixed(1)}%) · Offered: ${fmt(o)} (${offeredPct.toFixed(1)}%) · Total: ${fmt(tot)}`}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'flex-end',
+        gap: '9px',
+        width: '100%',
+      }}
+    >
+      <div
+        style={{
+          width: '66px',
+          height: '6px',
+          borderRadius: '999px',
+          background: 'rgba(148, 163, 184, 0.16)',
+          overflow: 'hidden',
+          display: 'flex',
+          flexShrink: 0,
+        }}
+      >
+        {joinedPct > 0 && (
+          <div
+            style={{
+              width: `${joinedPct}%`,
+              height: '100%',
+              background: '#10b981',
+              transition: 'width 680ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+          />
+        )}
+        {offeredPct > 0 && (
+          <div
+            style={{
+              width: `${offeredPct}%`,
+              height: '100%',
+              background: '#38bdf8',
+              transition: 'width 680ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+          />
+        )}
+      </div>
+      <span
+        style={{
+          minWidth: '42px',
+          textAlign: 'right',
+          fontSize: '12px',
+          fontWeight: isSubtotal ? 800 : 700,
+          color: pctColor,
+          fontVariantNumeric: 'tabular-nums',
+        }}
+      >
+        {totalPct.toFixed(1)}%
+      </span>
+    </div>
+  );
+}
+
+/* ---------- Quick Search Command Palette (Ctrl+K / Cmd+K) ---------- */
+
+function QuickSearchModal({
+  open,
+  onClose,
+  data,
+  hiringManagers = [],
+  onSelectBu,
+  onSelectHm,
+  onSelectJob,
+  onSelectTab,
+  onOpenAttritionModal,
+}) {
+  const [query, setQuery] = useState('');
+  const [activeIdx, setActiveIdx] = useState(0);
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    if (open) {
+      setQuery('');
+      setActiveIdx(0);
+      setTimeout(() => inputRef.current?.focus(), 20);
+    }
+  }, [open]);
+
+  const results = useMemo(() => {
+    if (!open || !data) return [];
+    const q = query.trim().toLowerCase();
+    const out = [];
+
+    // 1. Dashboard Sections & Quick Jumps
+    const sections = [
+      { id: 'sec-reports', title: 'Reports Overview', sub: 'MoM Trend, Funnel, Cost/ROI, Channel & Recruiters', badge: 'Tab', color: '#34d399', action: () => onSelectTab('reports') },
+      { id: 'sec-funnel', title: 'Stage-Wise Recruitment Funnel', sub: 'Jump to conversion & joining bifurcation', badge: 'Section', color: '#38bdf8', action: () => { onSelectTab('reports'); setTimeout(() => document.getElementById('recruitment-funnel-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60); } },
+      { id: 'sec-attrition', title: 'Attrition & Workforce Analytics', sub: 'Monthly matrix, Manager Band L1/L2/L3 & exits', badge: 'Tab', color: '#fca5a5', action: () => onSelectTab('attrition') },
+      { id: 'sec-attr-modal', title: 'Current Month Attrition BU Split', sub: 'Open exited employees modal for current month', badge: 'Modal', color: '#f87171', action: () => onOpenAttritionModal() },
+      { id: 'sec-daily', title: 'Daily Recruitment Snapshot', sub: 'Targets, stage movement & offers released today', badge: 'Tab', color: '#fde047', action: () => onSelectTab('daily') },
+      { id: 'sec-compliance', title: 'Compliance & SLA Tracker', sub: 'Daily, weekly, monthly & ongoing governance', badge: 'Tab', color: '#a5b4fc', action: () => onSelectTab('compliance') },
+    ];
+
+    sections.forEach((s) => {
+      if (!q || s.title.toLowerCase().includes(q) || s.sub.toLowerCase().includes(q)) {
+        out.push({ group: 'Navigation', ...s });
+      }
+    });
+
+    // 2. Business Units
+    const bus = (data.businessUnits || []).filter(
+      (b) => !q || String(b.label || '').toLowerCase().includes(q)
+    );
+    bus.slice(0, q ? 6 : 4).forEach((b) => {
+      out.push({
+        group: 'Business Units',
+        id: `bu-${b.unitKey || 'u'}-${b.label}`,
+        title: b.label,
+        sub: `${fmt(b.manpower?.openRoles)} open roles · ${fmt(b.manpower?.pending)} pending · ${fmt(b.manpower?.total)} total`,
+        badge: 'BU',
+        color: '#34d399',
+        action: () => onSelectBu(b.label),
+      });
+    });
+
+    // 3. Hiring Managers
+    if (q) {
+      hiringManagers
+        .filter((hm) => hm.toLowerCase().includes(q))
+        .slice(0, 6)
+        .forEach((hm) => {
+          out.push({
+            group: 'Hiring Managers',
+            id: `hm-${hm}`,
+            title: hm,
+            sub: 'Filter Manpower table by this Hiring Manager',
+            badge: 'HM',
+            color: '#38bdf8',
+            action: () => onSelectHm(hm),
+          });
+        });
+
+      // 4. Jobs / Requisitions
+      (data.jobs || [])
+        .filter((j) =>
+          [j.jobId, j.role, j.department, j.businessUnit, j.hiringManager]
+            .some((v) => String(v || '').toLowerCase().includes(q))
+        )
+        .slice(0, 8)
+        .forEach((j, idx) => {
+          out.push({
+            group: 'Jobs & Requisitions',
+            id: `job-${j.jobId}-${idx}`,
+            title: `${j.jobId} — ${j.role || 'Role'}`,
+            sub: `${j.businessUnit || '—'} · ${j.department || '—'} · Pending: ${fmt(j.pending)}`,
+            badge: j.status || 'Job',
+            color: '#fde047',
+            action: () => onSelectJob(j),
+          });
+        });
+
+      // 5. Exited / Roster Employees (from Attrition data)
+      const empList = Array.isArray(data.attrition?.records) ? data.attrition.records : [];
+      empList
+        .filter((e) =>
+          [e.fullName, e.empId, e.department, e.directManager, e.businessUnit, e.designation]
+            .some((v) => String(v || '').toLowerCase().includes(q))
+        )
+        .slice(0, 6)
+        .forEach((e, idx) => {
+          out.push({
+            group: 'Employees (Attrition Roster)',
+            id: `emp-${e.empId}-${idx}`,
+            title: `${e.fullName || '—'} (${e.empId || '—'})`,
+            sub: `${e.businessUnit || '—'} · ${e.department || '—'} · Mgr: ${e.directManager || '—'}${e.isExited && e.exitDate ? ` · Exited ${formatReadableIsoDate(e.exitDate)}` : ''}`,
+            badge: e.isExited ? 'Exited' : 'Active',
+            color: e.isExited ? '#fca5a5' : '#34d399',
+            action: () => onSelectTab('attrition'),
+          });
+        });
+    }
+
+    return out;
+  }, [open, data, query, hiringManagers, onSelectBu, onSelectHm, onSelectJob, onSelectTab, onOpenAttritionModal]);
+
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [query]);
+
+  if (!open) return null;
+
+  const handleKeyDown = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIdx((i) => (results.length > 0 ? (i + 1) % results.length : 0));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIdx((i) => (results.length > 0 ? (i - 1 + results.length) % results.length : 0));
+    } else if (e.key === 'Enter' && results[activeIdx]) {
+      e.preventDefault();
+      results[activeIdx].action();
+      onClose();
+    }
+  };
+
+  return (
+    <div
+      className="fc-modal-backdrop"
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 1200,
+        display: 'flex',
+        alignItems: 'flex-start',
+        justifyContent: 'center',
+        padding: '10vh 16px 24px',
+      }}
+    >
+      <div
+        className="fc-modal-panel"
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: '100%',
+          maxWidth: '640px',
+          borderRadius: '16px',
+          overflow: 'hidden',
+          display: 'flex',
+          flexDirection: 'column',
+          maxHeight: '72vh',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '12px',
+            padding: '14px 18px',
+            borderBottom: '1px solid rgba(255, 255, 255, 0.12)',
+          }}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder="Search Job ID, role, Hiring Manager, Business Unit, or employee..."
+            style={{
+              flex: 1,
+              background: 'transparent',
+              border: 'none',
+              outline: 'none',
+              color: '#f8fafc',
+              fontSize: '14.5px',
+              fontWeight: 500,
+            }}
+          />
+          <kbd
+            style={{
+              padding: '2px 7px',
+              borderRadius: '5px',
+              fontSize: '10.5px',
+              fontWeight: 700,
+              color: '#94a3b8',
+              background: 'rgba(255, 255, 255, 0.07)',
+              border: '1px solid rgba(255, 255, 255, 0.14)',
+            }}
+          >
+            ESC
+          </kbd>
+        </div>
+
+        <div style={{ overflowY: 'auto', padding: '8px' }}>
+          {results.length === 0 ? (
+            <div style={{ padding: '28px 16px', textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
+              No matches for “{query}”. Try a Job ID, Business Unit, Hiring Manager, or employee name.
+            </div>
+          ) : (
+            results.map((item, idx) => {
+              const showGroup = idx === 0 || results[idx - 1].group !== item.group;
+              const isSelected = idx === activeIdx;
+              return (
+                <Fragment key={item.id}>
+                  {showGroup && (
+                    <div
+                      style={{
+                        padding: '8px 10px 4px',
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.07em',
+                        color: '#94a3b8',
+                      }}
+                    >
+                      {item.group}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => {
+                      item.action();
+                      onClose();
+                    }}
+                    style={{
+                      width: '100%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      padding: '9px 12px',
+                      borderRadius: '9px',
+                      border: isSelected ? '1px solid rgba(56, 189, 248, 0.35)' : '1px solid transparent',
+                      background: isSelected ? 'rgba(56, 189, 248, 0.12)' : 'transparent',
+                      color: '#f1f5f9',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '13.5px', fontWeight: 600, color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.title}
+                      </div>
+                      <div style={{ fontSize: '11.5px', color: '#94a3b8', marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {item.sub}
+                      </div>
+                    </div>
+                    <span
+                      style={{
+                        flexShrink: 0,
+                        padding: '2px 8px',
+                        borderRadius: '999px',
+                        fontSize: '10.5px',
+                        fontWeight: 700,
+                        color: item.color,
+                        background: 'rgba(255, 255, 255, 0.06)',
+                        border: '1px solid rgba(255, 255, 255, 0.14)',
+                      }}
+                    >
+                      {item.badge}
+                    </span>
+                  </button>
+                </Fragment>
+              );
+            })
+          )}
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: '8px 16px',
+            borderTop: '1px solid rgba(255, 255, 255, 0.1)',
+            fontSize: '11px',
+            color: '#94a3b8',
+            background: 'rgba(0, 0, 0, 0.2)',
+          }}
+        >
+          <span>↑↓ Navigate · Enter to open</span>
+          <span>{results.length} {results.length === 1 ? 'result' : 'results'}</span>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -10103,11 +10552,12 @@ function DualBrandLockup({ activeUnit = 'overall' }) {
             alt="Masters' Union"
             onError={() => setMuImgError(true)}
             style={{
-              height: '32px',
+              height: '36px',
               width: 'auto',
               objectFit: 'contain',
               display: 'block',
               mixBlendMode: 'screen',
+              filter: 'brightness(1.14)',
             }}
           />
         ) : (
@@ -11972,6 +12422,59 @@ export default function Dashboard({ unitKey = 'overall' }) {
   const [showPendingHealthModal, setShowPendingHealthModal] = useState(false);
   const [showCvLess5Modal, setShowCvLess5Modal] = useState(false);
   const [showCurrentAttritionModal, setShowCurrentAttritionModal] = useState(false);
+  const [showQuickSearch, setShowQuickSearch] = useState(false);
+
+  // Global Ctrl+K / Cmd+K Quick Search Shortcut
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowQuickSearch((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Zero-Reflow Glass Cursor Glow on KPI Cards
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const reduced =
+      window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
+    let rafId = 0;
+    let lastCard = null;
+    let lastEvt = null;
+
+    const updateGlow = () => {
+      rafId = 0;
+      if (!lastCard || !lastEvt) return;
+      const rect = lastCard.getBoundingClientRect();
+      lastCard.style.setProperty('--mx', `${lastEvt.clientX - rect.left}px`);
+      lastCard.style.setProperty('--my', `${lastEvt.clientY - rect.top}px`);
+    };
+
+    const onPointerMove = (e) => {
+      const card = e.target?.closest?.('.opt6-kpi-card');
+      if (!card) return;
+      lastCard = card;
+      lastEvt = e;
+      if (!rafId) rafId = requestAnimationFrame(updateGlow);
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  const renderBuNum = (val, style) => {
+    const n = Number(val) || 0;
+    if (n === 0) return <span className="bu-zero">0</span>;
+    return <span style={style}>{fmt(n)}</span>;
+  };
   const [mainSectionTab, setMainSectionTab] = useState('reports');
   const lastStamp = useRef('');
 
@@ -13246,10 +13749,193 @@ table.bu-table,
                 transform: none !important;
               }
             }
-          `}</style>
+              /* ---------- UI Polish Upgrades ---------- */
+
+            /* 1. Table Typography, Chevrons & Dimmed Zeros */
+            table.bu-table thead th,
+            table.jobs thead th {
+              font-style: normal !important;
+              text-transform: uppercase !important;
+              font-size: 11px !important;
+              font-weight: 700 !important;
+              letter-spacing: 0.06em !important;
+              color: #94a3b8 !important;
+              padding-top: 12px !important;
+              padding-bottom: 12px !important;
+            }
+            table.bu-table button.link {
+              display: inline-flex !important;
+              align-items: center !important;
+              gap: 7px !important;
+              border-bottom: none !important;
+              text-decoration: none !important;
+            }
+            table.bu-table button.link:hover {
+              color: #ffffff !important;
+            }
+            .bu-chevron {
+              color: #64748b;
+              flex-shrink: 0;
+              transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s ease;
+            }
+            .bu-chevron.open {
+              transform: rotate(90deg);
+              color: #34d399;
+            }
+            table.bu-table button.link:hover .bu-chevron {
+              color: #cbd5e1;
+            }
+            .bu-zero {
+              color: #94a3b8;
+              opacity: 0.32;
+              font-weight: 500;
+              font-variant-numeric: tabular-nums;
+            }
+            .bu-metric-pill:hover {
+              transform: translateY(-1px);
+              filter: brightness(1.16);
+            }
+
+            /* 2. Header & Ticker Contrast */
+            .opt6-ticker-unit,
+            .opt6-ticker-prev {
+              color: #94a3b8 !important;
+            }
+            .opt6-ticker-badge:hover .opt6-ticker-prev {
+              color: #cbd5e1 !important;
+            }
+            .opt6-ticker-bottom {
+              gap: 9px !important;
+            }
+            .opt6-search-trigger {
+              display: inline-flex;
+              align-items: center;
+              gap: 8px;
+              height: 30px;
+              padding: 0 10px;
+              border-radius: 7px;
+              border: 1px solid rgba(255, 255, 255, 0.15);
+              background: rgba(15, 23, 42, 0.35);
+              color: #cbd5e1;
+              font-size: 12px;
+              font-weight: 600;
+              cursor: pointer;
+              backdrop-filter: blur(14px);
+              -webkit-backdrop-filter: blur(14px);
+              transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+            }
+            .opt6-search-trigger:hover {
+              border-color: rgba(56, 189, 248, 0.5);
+              background: rgba(56, 189, 248, 0.12);
+              color: #ffffff;
+            }
+            .opt6-search-kbd {
+              padding: 1px 5px;
+              border-radius: 4px;
+              font-size: 10px;
+              font-weight: 700;
+              color: #94a3b8;
+              background: rgba(255, 255, 255, 0.08);
+              border: 1px solid rgba(255, 255, 255, 0.14);
+            }
+
+            /* 3. KPI Card Balance & Glass Cursor Glow */
+            .opt6-kpi-card {
+              position: relative;
+              overflow: hidden;
+            }
+            .opt6-kpi-card::after {
+              content: '';
+              position: absolute;
+              inset: 0;
+              border-radius: inherit;
+              pointer-events: none;
+              opacity: 0;
+              transition: opacity 0.22s ease;
+              background: radial-gradient(
+                240px circle at var(--mx, 50%) var(--my, 50%),
+                rgba(255, 255, 255, 0.16),
+                rgba(56, 189, 248, 0.06) 40%,
+                transparent 72%
+              );
+            }
+            .opt6-kpi-card:hover::after {
+              opacity: 1;
+            }
+            .opt6-kpi-card.accent-indigo {
+              border-top-color: #818cf8 !important;
+              background: linear-gradient(155deg, rgba(129, 140, 248, 0.15) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
+            }
+            .opt6-kpi-card.accent-cyan {
+              border-top-color: #22d3ee !important;
+              background: linear-gradient(155deg, rgba(34, 211, 238, 0.15) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
+            }
+            .opt6-kpi-bar {
+              position: absolute;
+              left: 0;
+              right: 0;
+              bottom: 0;
+              height: 3px;
+              background: rgba(255, 255, 255, 0.06);
+              overflow: hidden;
+              pointer-events: none;
+            }
+            .opt6-kpi-bar > span {
+              display: block;
+              height: 100%;
+              border-radius: 0 3px 3px 0;
+              transition: width 760ms cubic-bezier(0.22, 1, 0.36, 1);
+            }
+
+            /* 4. Toolbar Glass Alignment */
+            .opt6-toolbar-select {
+              height: 36px !important;
+              padding: 0 12px !important;
+              border-radius: 9px !important;
+              background: rgba(15, 23, 42, 0.34) !important;
+              color: #f8fafc !important;
+              border: 1px solid rgba(56, 189, 248, 0.42) !important;
+              font-weight: 600 !important;
+              font-size: 12.5px !important;
+              cursor: pointer;
+              backdrop-filter: blur(16px);
+              -webkit-backdrop-filter: blur(16px);
+              box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+            }
+            .opt6-toolbar-alert {
+              display: inline-flex;
+              align-items: center;
+              gap: 9px;
+              height: 36px;
+              padding: 0 12px;
+              border-radius: 9px;
+              font-weight: 700;
+              font-size: 12.5px;
+              cursor: pointer;
+              backdrop-filter: blur(16px);
+              -webkit-backdrop-filter: blur(16px);
+              box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+            }  
+          `}          
+          </style>
 
           <header className="top">
             <div className="top-inner" style={{ display: 'block' }}>
+              {data && (
+                  <button
+                    type="button"
+                    className="opt6-search-trigger"
+                    onClick={() => setShowQuickSearch(true)}
+                    title="Quick Search (Ctrl+K)"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <circle cx="11" cy="11" r="8" />
+                      <path d="m21 21-4.3-4.3" />
+                    </svg>
+                    <span>Search</span>
+                    <kbd className="opt6-search-kbd">Ctrl K</kbd>
+                  </button>
+                )}
               {/* Slim Utility Strip: Timestamp, Refresh, Sign Out */}
               <div className="opt6-utility-bar">
                 {data && (
@@ -13497,32 +14183,74 @@ table.bu-table,
                     <div className="opt6-kpi-sub">Click for Ad-Hoc · Approved · C/F</div>
                   </div>
 
-                  <div className="opt6-kpi-card">
+<div className="opt6-kpi-card accent-indigo">
                     <div className="opt6-kpi-head">
                       <span>Yet to Offer</span>
+                      <span
+                        className="opt6-pill-tag"
+                        style={{
+                          background: 'rgba(129, 140, 248, 0.16)',
+                          border: '1px solid rgba(129, 140, 248, 0.42)',
+                          color: '#a5b4fc',
+                        }}
+                      >
+                        {kpi.total > 0 ? `${((kpi.yetToOffer / kpi.total) * 100).toFixed(1)}%` : '0.0%'}
+                      </span>
                     </div>
-                    <strong className="opt6-kpi-num"><CountUpNum value={kpi.yetToOffer} /></strong>
-                    <div className="opt6-kpi-sub">Offer pipeline</div>
+                    <strong className="opt6-kpi-num" style={{ color: '#e0e7ff' }}>
+                      <CountUpNum value={kpi.yetToOffer} />
+                    </strong>
+                    <div className="opt6-kpi-sub">Offer pipeline · share of total</div>
+                    <div className="opt6-kpi-bar">
+                      <span style={{ width: `${kpi.total > 0 ? Math.min(100, (kpi.yetToOffer / kpi.total) * 100) : 0}%`, background: '#818cf8' }} />
+                    </div>
                   </div>
 
-                  <div className="opt6-kpi-card">
+                  <div className="opt6-kpi-card accent-cyan">
                     <div className="opt6-kpi-head">
                       <span>Offered</span>
+                      <span
+                        className="opt6-pill-tag"
+                        style={{
+                          background: 'rgba(56, 189, 248, 0.16)',
+                          border: '1px solid rgba(56, 189, 248, 0.42)',
+                          color: '#38bdf8',
+                        }}
+                      >
+                        {kpi.total > 0 ? `${((kpi.offered / kpi.total) * 100).toFixed(1)}%` : '0.0%'}
+                      </span>
                     </div>
-                    <strong className="opt6-kpi-num"><CountUpNum value={kpi.offered} /></strong>
-                    <div className="opt6-kpi-sub">Active offers</div>
+                    <strong className="opt6-kpi-num" style={{ color: '#e0f2fe' }}>
+                      <CountUpNum value={kpi.offered} />
+                    </strong>
+                    <div className="opt6-kpi-sub">Active offers · share of total</div>
+                    <div className="opt6-kpi-bar">
+                      <span style={{ width: `${kpi.total > 0 ? Math.min(100, (kpi.offered / kpi.total) * 100) : 0}%`, background: '#38bdf8' }} />
+                    </div>
                   </div>
 
                   <div className="opt6-kpi-card accent-emerald">
                     <div className="opt6-kpi-head">
                       <span>Joined</span>
+                      <span
+                        className="opt6-pill-tag"
+                        style={{
+                          background: 'rgba(16, 185, 129, 0.18)',
+                          border: '1px solid rgba(16, 185, 129, 0.48)',
+                          color: '#34d399',
+                        }}
+                      >
+                        {kpi.total > 0 ? `${((kpi.joined / kpi.total) * 100).toFixed(1)}% filled` : '0.0%'}
+                      </span>
                     </div>
                     <strong className="opt6-kpi-num" style={{ color: '#34d399' }}>
                       <CountUpNum value={kpi.joined} />
                     </strong>
-                    <div className="opt6-kpi-sub">Current cycle</div>
+                    <div className="opt6-kpi-sub">Current cycle · joined / total</div>
+                    <div className="opt6-kpi-bar">
+                      <span style={{ width: `${kpi.total > 0 ? Math.min(100, (kpi.joined / kpi.total) * 100) : 0}%`, background: '#10b981' }} />
+                    </div>
                   </div>
-
                   <div
                     className="opt6-kpi-card accent-gold clickable"
                     role="button"
@@ -13611,7 +14339,7 @@ table.bu-table,
                   </div>
                 </section>
 
-                <section data-motion="reveal">
+<section data-motion="reveal">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
                     <h2 style={{ margin: 0 }}>Manpower by Business Unit</h2>
 
@@ -13620,17 +14348,7 @@ table.bu-table,
                         value={selectedHm}
                         onChange={(e) => setSelectedHm(e.target.value)}
                         aria-label="Filter Manpower by Hiring Manager"
-                        style={{
-                          height: '36px',
-                          padding: '0 12px',
-                          borderRadius: '8px',
-                          background: 'rgba(255, 255, 255, 0.06)',
-                          color: '#f8fafc',
-                          border: '1px solid rgba(56, 189, 248, 0.45)',
-                          fontWeight: 600,
-                          fontSize: '13px',
-                          cursor: 'pointer',
-                        }}
+                        className="opt6-toolbar-select"
                       >
                         <option value="all" style={{ background: '#0f172a', color: '#fff' }}>
                           Hiring Manager: All ({hiringManagerOptions.length})
@@ -13645,29 +14363,22 @@ table.bu-table,
                       <button
                         type="button"
                         onClick={() => setShowCvLess5Modal(true)}
+                        className="opt6-toolbar-alert"
                         style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '10px',
-                          padding: '8px 14px',
-                          borderRadius: '8px',
-                          background: cvLess5Jobs.length > 0 ? 'rgba(239, 68, 68, 0.14)' : 'rgba(148, 163, 184, 0.12)',
+                          background: cvLess5Jobs.length > 0 ? 'rgba(239, 68, 68, 0.16)' : 'rgba(148, 163, 184, 0.12)',
                           border: cvLess5Jobs.length > 0 ? '1px solid rgba(239, 68, 68, 0.5)' : '1px solid rgba(148, 163, 184, 0.3)',
-                          color: cvLess5Jobs.length > 0 ? '#f87171' : 'inherit',
-                          fontWeight: 700,
-                          fontSize: '13px',
-                          cursor: 'pointer',
+                          color: cvLess5Jobs.length > 0 ? '#fca5a5' : 'inherit',
                         }}
                       >
                         <span>Jobs with &lt; 5 CVs</span>
                         <span
                           style={{
-                            padding: '2px 9px',
+                            padding: '1px 8px',
                             borderRadius: '999px',
                             background: cvLess5Jobs.length > 0 ? '#ef4444' : 'rgba(148, 163, 184, 0.25)',
                             color: '#ffffff',
                             fontWeight: 800,
-                            fontSize: '12px',
+                            fontSize: '11.5px',
                           }}
                         >
                           {fmt(cvLess5Jobs.length)}
@@ -13681,6 +14392,7 @@ table.bu-table,
                       <thead>
                         <tr>
                           <th>Business Unit</th>
+                          <th className="n" style={{ minWidth: '132px' }}>Fulfillment %</th>
                           <th className="n">Open roles</th>
                           <th className="n">Total positions</th>
                           <th className="n">Yet to offer</th>
@@ -13699,15 +14411,17 @@ table.bu-table,
                                   <tr className={bu === b.label ? 'sel' : ''}>
                                     <td>
                                       <button type="button" className="link" onClick={() => { setBu(bu === b.label ? 'all' : b.label); setShowAll(false); }}>
-                                        {b.label} {bu === b.label ? '▼' : '▶'}
+                                        <BuChevron open={bu === b.label} />
+                                        <span>{b.label}</span>
                                       </button>
                                     </td>
-                                    <td className="n">{fmt(mp.openRoles)}</td>
-                                    <td className="n">{fmt(mp.total)}</td>
-                                    <td className="n"><MetricCellButton value={mp.yetToOffer} onClick={() => openBuModal(b.label, datasets.mu.jobs, 'yetToOffer')} /></td>
-                                    <td className="n"><MetricCellButton value={mp.offered} onClick={() => openBuModal(b.label, datasets.mu.jobs, 'offered')} /></td>
-                                    <td className="n"><MetricCellButton value={mp.joined} onClick={() => openBuModal(b.label, datasets.mu.jobs, 'joined')} /></td>
-                                    <td className="n">{fmt(mp.pending)}</td>
+                                    <td className="n"><FulfillmentCell joined={mp.joined} offered={mp.offered} total={mp.total} /></td>
+                                    <td className="n">{renderBuNum(mp.openRoles)}</td>
+                                    <td className="n">{renderBuNum(mp.total)}</td>
+                                    <td className="n"><MetricCellButton value={mp.yetToOffer} variant="yetToOffer" onClick={() => openBuModal(b.label, datasets.mu.jobs, 'yetToOffer')} /></td>
+                                    <td className="n"><MetricCellButton value={mp.offered} variant="offered" onClick={() => openBuModal(b.label, datasets.mu.jobs, 'offered')} /></td>
+                                    <td className="n"><MetricCellButton value={mp.joined} variant="joined" onClick={() => openBuModal(b.label, datasets.mu.jobs, 'joined')} /></td>
+                                    <td className="n">{renderBuNum(mp.pending)}</td>
                                   </tr>
                                   {bu === b.label && (
                                     <BuJobsRow buLabel={b.label} allJobs={datasets.mu.jobs} onOpenJobModal={openJobModal} selectedHm={selectedHm} />
@@ -13729,11 +14443,12 @@ table.bu-table,
                                 <td style={{ color: '#34d399', fontWeight: 800, letterSpacing: '0.02em' }}>
                                   Subtotal · Masters’ Union
                                 </td>
+                                <td className="n"><FulfillmentCell joined={muTotals.joined} offered={muTotals.offered} total={muTotals.total} isSubtotal /></td>
                                 <td className="n" style={{ color: '#ecfdf5', fontWeight: 800 }}>{fmt(muTotals.openRoles)}</td>
                                 <td className="n" style={{ color: '#ecfdf5', fontWeight: 800 }}>{fmt(muTotals.total)}</td>
-                                <td className="n" style={{ color: '#ecfdf5', fontWeight: 800 }}>{fmt(muTotals.yetToOffer)}</td>
-                                <td className="n" style={{ color: '#ecfdf5', fontWeight: 800 }}>{fmt(muTotals.offered)}</td>
-                                <td className="n" style={{ color: '#ecfdf5', fontWeight: 800 }}>{fmt(muTotals.joined)}</td>
+                                <td className="n" style={{ color: '#c7d2fe', fontWeight: 800 }}>{fmt(muTotals.yetToOffer)}</td>
+                                <td className="n" style={{ color: '#bae6fd', fontWeight: 800 }}>{fmt(muTotals.offered)}</td>
+                                <td className="n" style={{ color: '#6ee7b7', fontWeight: 800 }}>{fmt(muTotals.joined)}</td>
                                 <td className="n" style={{ color: '#34d399', fontWeight: 800 }}>{fmt(muTotals.pending)}</td>
                               </tr>
                             )}
@@ -13744,15 +14459,17 @@ table.bu-table,
                                   <tr className={bu === b.label ? 'sel' : ''}>
                                     <td>
                                       <button type="button" className="link" onClick={() => { setBu(bu === b.label ? 'all' : b.label); setShowAll(false); }}>
-                                        {b.label} {bu === b.label ? '▼' : '▶'}
+                                        <BuChevron open={bu === b.label} />
+                                        <span>{b.label}</span>
                                       </button>
                                     </td>
-                                    <td className="n">{fmt(mp.openRoles)}</td>
-                                    <td className="n">{fmt(mp.total)}</td>
-                                    <td className="n"><MetricCellButton value={mp.yetToOffer} onClick={() => openBuModal(b.label, datasets.tetr.jobs, 'yetToOffer')} /></td>
-                                    <td className="n"><MetricCellButton value={mp.offered} onClick={() => openBuModal(b.label, datasets.tetr.jobs, 'offered')} /></td>
-                                    <td className="n"><MetricCellButton value={mp.joined} onClick={() => openBuModal(b.label, datasets.tetr.jobs, 'joined')} /></td>
-                                    <td className="n">{fmt(mp.pending)}</td>
+                                    <td className="n"><FulfillmentCell joined={mp.joined} offered={mp.offered} total={mp.total} /></td>
+                                    <td className="n">{renderBuNum(mp.openRoles)}</td>
+                                    <td className="n">{renderBuNum(mp.total)}</td>
+                                    <td className="n"><MetricCellButton value={mp.yetToOffer} variant="yetToOffer" onClick={() => openBuModal(b.label, datasets.tetr.jobs, 'yetToOffer')} /></td>
+                                    <td className="n"><MetricCellButton value={mp.offered} variant="offered" onClick={() => openBuModal(b.label, datasets.tetr.jobs, 'offered')} /></td>
+                                    <td className="n"><MetricCellButton value={mp.joined} variant="joined" onClick={() => openBuModal(b.label, datasets.tetr.jobs, 'joined')} /></td>
+                                    <td className="n">{renderBuNum(mp.pending)}</td>
                                   </tr>
                                   {bu === b.label && (
                                     <BuJobsRow buLabel={b.label} allJobs={datasets.tetr.jobs} onOpenJobModal={openJobModal} selectedHm={selectedHm} />
@@ -13774,11 +14491,12 @@ table.bu-table,
                                 <td style={{ color: '#38bdf8', fontWeight: 800, letterSpacing: '0.02em' }}>
                                   Subtotal · TETR
                                 </td>
+                                <td className="n"><FulfillmentCell joined={tetrTotals.joined} offered={tetrTotals.offered} total={tetrTotals.total} isSubtotal /></td>
                                 <td className="n" style={{ color: '#f0f9ff', fontWeight: 800 }}>{fmt(tetrTotals.openRoles)}</td>
                                 <td className="n" style={{ color: '#f0f9ff', fontWeight: 800 }}>{fmt(tetrTotals.total)}</td>
-                                <td className="n" style={{ color: '#f0f9ff', fontWeight: 800 }}>{fmt(tetrTotals.yetToOffer)}</td>
-                                <td className="n" style={{ color: '#f0f9ff', fontWeight: 800 }}>{fmt(tetrTotals.offered)}</td>
-                                <td className="n" style={{ color: '#f0f9ff', fontWeight: 800 }}>{fmt(tetrTotals.joined)}</td>
+                                <td className="n" style={{ color: '#c7d2fe', fontWeight: 800 }}>{fmt(tetrTotals.yetToOffer)}</td>
+                                <td className="n" style={{ color: '#bae6fd', fontWeight: 800 }}>{fmt(tetrTotals.offered)}</td>
+                                <td className="n" style={{ color: '#6ee7b7', fontWeight: 800 }}>{fmt(tetrTotals.joined)}</td>
                                 <td className="n" style={{ color: '#38bdf8', fontWeight: 800 }}>{fmt(tetrTotals.pending)}</td>
                               </tr>
                             )}
@@ -13791,15 +14509,17 @@ table.bu-table,
                                 <tr className={bu === b.label ? 'sel' : ''}>
                                   <td>
                                     <button type="button" className="link" onClick={() => { setBu(bu === b.label ? 'all' : b.label); setShowAll(false); }}>
-                                      {b.label} {bu === b.label ? '▼' : '▶'}
+                                      <BuChevron open={bu === b.label} />
+                                      <span>{b.label}</span>
                                     </button>
                                   </td>
-                                  <td className="n">{fmt(mp.openRoles)}</td>
-                                  <td className="n">{fmt(mp.total)}</td>
-                                  <td className="n"><MetricCellButton value={mp.yetToOffer} onClick={() => openBuModal(b.label, data.jobs, 'yetToOffer')} /></td>
-                                  <td className="n"><MetricCellButton value={mp.offered} onClick={() => openBuModal(b.label, data.jobs, 'offered')} /></td>
-                                  <td className="n"><MetricCellButton value={mp.joined} onClick={() => openBuModal(b.label, data.jobs, 'joined')} /></td>
-                                  <td className="n">{fmt(mp.pending)}</td>
+                                  <td className="n"><FulfillmentCell joined={mp.joined} offered={mp.offered} total={mp.total} /></td>
+                                  <td className="n">{renderBuNum(mp.openRoles)}</td>
+                                  <td className="n">{renderBuNum(mp.total)}</td>
+                                  <td className="n"><MetricCellButton value={mp.yetToOffer} variant="yetToOffer" onClick={() => openBuModal(b.label, data.jobs, 'yetToOffer')} /></td>
+                                  <td className="n"><MetricCellButton value={mp.offered} variant="offered" onClick={() => openBuModal(b.label, data.jobs, 'offered')} /></td>
+                                  <td className="n"><MetricCellButton value={mp.joined} variant="joined" onClick={() => openBuModal(b.label, data.jobs, 'joined')} /></td>
+                                  <td className="n">{renderBuNum(mp.pending)}</td>
                                 </tr>
                                 {bu === b.label && (
                                   <BuJobsRow buLabel={b.label} allJobs={data.jobs} onOpenJobModal={openJobModal} selectedHm={selectedHm} />
@@ -13812,6 +14532,7 @@ table.bu-table,
                       <tfoot>
                         <tr>
                           <td>{activeUnit === 'overall' ? 'Grand Total (MU + TETR)' : `All ${currentMeta.label} Business Units`}</td>
+                          <td className="n"><FulfillmentCell joined={allTotals.joined} offered={allTotals.offered} total={allTotals.total} isSubtotal /></td>
                           <td className="n">{fmt(allTotals.openRoles)}</td>
                           <td className="n">{fmt(allTotals.total)}</td>
                           <td className="n">{fmt(allTotals.yetToOffer)}</td>
@@ -14008,6 +14729,25 @@ table.bu-table,
             attritionSummary={currentMonthAttrition}
             selectedBu={bu}
             unitTitle={currentMeta.title}
+          />
+          <QuickSearchModal
+            open={showQuickSearch}
+            onClose={() => setShowQuickSearch(false)}
+            data={data}
+            hiringManagers={hiringManagerOptions}
+            onSelectBu={(label) => {
+              setBu(label);
+              setShowAll(false);
+            }}
+            onSelectHm={(hm) => {
+              setSelectedHm(hm);
+            }}
+            onSelectJob={(job) => {
+              if (job.businessUnit) setBu(job.businessUnit);
+              openJobModal(job, 'offered');
+            }}
+            onSelectTab={(tab) => setMainSectionTab(tab)}
+            onOpenAttritionModal={() => setShowCurrentAttritionModal(true)}
           />
           {modalData && (
             <CandidateModal modalData={modalData} onClose={() => setModalData(null)} />
