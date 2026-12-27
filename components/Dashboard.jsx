@@ -437,7 +437,7 @@ function useFluidCinematicMotion(containerRef, deps = []) {
       window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced) return;
 
-    // Animate compact card/chart blocks only (avoids 50+ nested <tr> compositor layers)
+    // 1. Card & Section Scroll Reveals
     const REVEAL_SELECTORS = [
       '.panel',
       '.opt6-kpi-grid > *',
@@ -461,7 +461,6 @@ function useFluidCinematicMotion(containerRef, deps = []) {
       el.classList.remove('fc-pending');
       el.classList.add('fc-visible');
 
-      // Release GPU promotion once the transition completes to keep scrolling feather-light
       const cleanup = () => {
         el.classList.add('fc-settled');
         el.style.removeProperty('--fc-delay');
@@ -491,17 +490,271 @@ function useFluidCinematicMotion(containerRef, deps = []) {
       }
     );
 
+    // 2. Line & Bar-Line Chart Motion Engine (Stroke Draw + Bar Cascade · Cinematic 1.65s · Replay on Every Scroll)
+    const DUR_LINE = 1650;
+    const DUR_BAR = 1050;
+    const EASE_LINE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+    const EASE_BAR = 'cubic-bezier(0.16, 1, 0.3, 1)';
+    const EASE_DOT = 'cubic-bezier(0.34, 1.56, 0.64, 1)';
+    const trackedCharts = new Set();
+
+    const isChartSvg = (svg) => {
+      if (!svg || svg.closest('[data-screenshot-mode="true"]')) return false;
+      const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+      if (vb.length !== 4 || vb[2] < 360 || vb[3] < 180) return false;
+      return Boolean(
+        svg.querySelector('polyline, path[fill="none"], rect[rx="3"], rect[rx="5"]')
+      );
+    };
+
+    const clearChartTimers = (svg) => {
+      if (Array.isArray(svg._fcTimers)) {
+        svg._fcTimers.forEach((id) => clearTimeout(id));
+      }
+      svg._fcTimers = [];
+      if (svg._fcReplayTimer) {
+        clearTimeout(svg._fcReplayTimer);
+        svg._fcReplayTimer = 0;
+      }
+      if (svg._fcRaf1) cancelAnimationFrame(svg._fcRaf1);
+      if (svg._fcRaf2) cancelAnimationFrame(svg._fcRaf2);
+      svg._fcRaf1 = 0;
+      svg._fcRaf2 = 0;
+    };
+
+    const getChartParts = (svg) => {
+      const vb = (svg.getAttribute('viewBox') || '0 0 800 300')
+        .trim()
+        .split(/[\s,]+/)
+        .map(Number);
+      const vbW = vb[2] || 800;
+      const vbH = vb[3] || 300;
+
+      const bars = Array.from(svg.querySelectorAll('rect[rx="3"], rect[rx="5"]')).filter(
+        (r) => (r.getAttribute('fill') || '').toLowerCase() !== 'transparent'
+      );
+      bars.sort(
+        (a, b) => parseFloat(a.getAttribute('x') || '0') - parseFloat(b.getAttribute('x') || '0')
+      );
+
+      const solidLines = [];
+      const dashedLines = [];
+      Array.from(svg.querySelectorAll('polyline, path[fill="none"]')).forEach((el) => {
+        if (el.getAttribute('stroke-dasharray')) dashedLines.push(el);
+        else solidLines.push(el);
+      });
+
+      const areas = Array.from(svg.querySelectorAll('path')).filter((p) => {
+        const f = (p.getAttribute('fill') || '').trim().toLowerCase();
+        return f && f !== 'none' && f !== 'transparent';
+      });
+
+      const dots = Array.from(svg.querySelectorAll('circle'));
+      const valueLabels = Array.from(svg.querySelectorAll('text')).filter((t) => {
+        const anchor = (t.getAttribute('text-anchor') || '').toLowerCase();
+        const y = parseFloat(t.getAttribute('y') || '0');
+        return anchor === 'middle' && y > 0 && y < vbH - 22;
+      });
+
+      return { vbW, vbH, bars, solidLines, dashedLines, areas, dots, valueLabels };
+    };
+
+    const getChartDataSig = (svg) => {
+      const { bars, solidLines, dashedLines, areas } = getChartParts(svg);
+      const parts = [];
+      solidLines.forEach((l) => parts.push(l.getAttribute('points') || l.getAttribute('d') || ''));
+      dashedLines.forEach((l) => parts.push(l.getAttribute('d') || ''));
+      areas.forEach((a) => parts.push(a.getAttribute('d') || ''));
+      bars.forEach((b) => parts.push(`${b.getAttribute('x')}:${b.getAttribute('height')}`));
+      return parts.join('|');
+    };
+
+    const resetChartSvg = (svg) => {
+      clearChartTimers(svg);
+      svg.dataset.fcChartState = 'ready';
+      const { bars, solidLines, dashedLines, areas, dots, valueLabels } = getChartParts(svg);
+
+      bars.forEach((bar) => {
+        bar.style.transition = 'none';
+        bar.style.transformBox = 'fill-box';
+        bar.style.transformOrigin = 'center bottom';
+        bar.style.transform = 'scaleY(0.01)';
+        bar.style.opacity = '0';
+      });
+
+      solidLines.forEach((line) => {
+        let len = 1200;
+        try {
+          len = Math.max(1, Math.ceil(line.getTotalLength()));
+        } catch {}
+        line.style.transition = 'none';
+        line.style.strokeDasharray = `${len}px`;
+        line.style.strokeDashoffset = `${len}px`;
+        line.style.opacity = '0.92';
+      });
+
+      dashedLines.forEach((line) => {
+        line.style.transition = 'none';
+        line.style.clipPath = 'inset(-12px 100% -12px 0)';
+        line.style.opacity = '0';
+      });
+
+      areas.forEach((area) => {
+        area.style.transition = 'none';
+        area.style.clipPath = 'inset(0 100% 0 0)';
+        area.style.opacity = '0';
+      });
+
+      dots.forEach((dot) => {
+        dot.style.transition = 'none';
+        dot.style.transformBox = 'fill-box';
+        dot.style.transformOrigin = 'center';
+        dot.style.transform = 'scale(0.01)';
+        dot.style.opacity = '0';
+      });
+
+      valueLabels.forEach((lbl) => {
+        lbl.style.transition = 'none';
+        lbl.style.opacity = '0';
+      });
+    };
+
+    const playChartSvg = (svg) => {
+      resetChartSvg(svg);
+      svg.dataset.fcChartState = 'playing';
+      svg.dataset.fcChartSig = getChartDataSig(svg);
+
+      const { vbW, bars, solidLines, dashedLines, areas, dots, valueLabels } = getChartParts(svg);
+      const hasBars = bars.length > 0;
+      const lineBaseDelay = hasBars ? 260 : 80;
+
+      svg._fcRaf1 = requestAnimationFrame(() => {
+        svg._fcRaf2 = requestAnimationFrame(() => {
+          bars.forEach((bar, i) => {
+            const delay = Math.min(i, 28) * 38;
+            bar.style.transition = `transform ${DUR_BAR}ms ${EASE_BAR} ${delay}ms, opacity 520ms ease-out ${delay}ms`;
+            bar.style.transform = 'scaleY(1)';
+            bar.style.opacity = '1';
+          });
+
+          areas.forEach((area, i) => {
+            const delay = 140 + i * 180;
+            area.style.transition = `clip-path ${DUR_LINE}ms ${EASE_LINE} ${delay}ms, opacity 850ms ease-out ${delay}ms`;
+            area.style.clipPath = 'inset(0 0% 0 0)';
+            area.style.opacity = '1';
+          });
+
+          solidLines.forEach((line, i) => {
+            const delay = lineBaseDelay + i * 210;
+            line.style.transition = `stroke-dashoffset ${DUR_LINE}ms ${EASE_LINE} ${delay}ms, opacity 420ms ease-out ${delay}ms`;
+            line.style.strokeDashoffset = '0px';
+            line.style.opacity = '1';
+
+            const tid = setTimeout(() => {
+              if (svg.dataset.fcChartState === 'playing') {
+                line.style.transition = 'none';
+                line.style.strokeDasharray = 'none';
+              }
+            }, delay + DUR_LINE + 80);
+            svg._fcTimers.push(tid);
+          });
+
+          dashedLines.forEach((line, i) => {
+            const delay = lineBaseDelay + (solidLines.length ? 180 : 60) + i * 160;
+            line.style.transition = `clip-path ${DUR_LINE}ms ${EASE_LINE} ${delay}ms, opacity 520ms ease-out ${delay}ms`;
+            line.style.clipPath = 'inset(-12px 0% -12px 0)';
+            line.style.opacity = '1';
+          });
+
+          const xRatio = (xVal) => Math.max(0, Math.min(1, xVal / Math.max(1, vbW)));
+
+          dots.forEach((dot) => {
+            const cx = parseFloat(dot.getAttribute('cx') || '0');
+            const delay = Math.round(lineBaseDelay + 140 + xRatio(cx) * (DUR_LINE * 0.72));
+            dot.style.transition = `transform 460ms ${EASE_DOT} ${delay}ms, opacity 320ms ease-out ${delay}ms`;
+            dot.style.transform = 'scale(1)';
+            dot.style.opacity = '1';
+          });
+
+          valueLabels.forEach((lbl) => {
+            const x = parseFloat(lbl.getAttribute('x') || '0');
+            const delay = Math.round(
+              (hasBars ? 240 : lineBaseDelay + 220) + xRatio(x) * (DUR_LINE * 0.68)
+            );
+            lbl.style.transition = `opacity 480ms ease-out ${delay}ms`;
+            lbl.style.opacity = '1';
+          });
+        });
+      });
+    };
+
+    const chartObserver = new IntersectionObserver(
+      (entries) => {
+        for (let i = 0; i < entries.length; i++) {
+          const entry = entries[i];
+          const svg = entry.target;
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.12) {
+            if (svg.dataset.fcChartState !== 'playing') {
+              playChartSvg(svg);
+            }
+          } else if (!entry.isIntersecting) {
+            // Reset only after completely leaving the viewport so scrolling back replays smoothly
+            if (svg.dataset.fcChartState === 'playing') {
+              resetChartSvg(svg);
+            }
+          }
+        }
+      },
+      { threshold: [0, 0.12] }
+    );
+
+    const registerCharts = () => {
+      const svgs = Array.from(root.querySelectorAll('svg'));
+      for (let i = 0; i < svgs.length; i++) {
+        const svg = svgs[i];
+        if (!isChartSvg(svg)) continue;
+
+        if (!trackedCharts.has(svg)) {
+          trackedCharts.add(svg);
+          svg.dataset.fcChartSig = getChartDataSig(svg);
+          resetChartSvg(svg);
+          chartObserver.observe(svg);
+
+          // Replay cleanly if chart data changes via BU/Period/View-Mode filters (ignores hover state)
+          const attrObs = new MutationObserver(() => {
+            const nextSig = getChartDataSig(svg);
+            if (!nextSig || nextSig === svg.dataset.fcChartSig) return;
+            svg.dataset.fcChartSig = nextSig;
+            if (svg.dataset.fcChartState !== 'playing') return;
+            if (svg._fcReplayTimer) clearTimeout(svg._fcReplayTimer);
+            svg._fcReplayTimer = setTimeout(() => {
+              svg._fcReplayTimer = 0;
+              if (svg.isConnected && svg.dataset.fcChartState === 'playing') {
+                playChartSvg(svg);
+              }
+            }, 90);
+          });
+          attrObs.observe(svg, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['d', 'points', 'height'],
+          });
+          svg._fcAttrObs = attrObs;
+        }
+      }
+    };
+
     const registerElements = () => {
       const nodes = Array.from(root.querySelectorAll(REVEAL_SELECTORS));
       const viewportLimit = window.innerHeight + 40;
 
-      // Phase 1: Batch ALL DOM reads first (zero interleaved layout thrashing)
+      // Phase 1: Batch ALL DOM reads first
       const candidates = [];
       for (let i = 0; i < nodes.length; i++) {
         const el = nodes[i];
         if (el.dataset.fcState === 'done') continue;
 
-        // Skip outer tall wrapper panels that already animate their inner cards individually
         if (el.classList.contains('panel') && el.querySelector(MULTI_CARD_CHILD)) {
           el.dataset.fcState = 'done';
           continue;
@@ -529,16 +782,6 @@ function useFluidCinematicMotion(containerRef, deps = []) {
           const delayMs = Math.min(siblingIdx, 5) * 48;
           el.style.setProperty('--fc-delay', `${delayMs}ms`);
           el.classList.add('fc-block', 'fc-pending');
-
-          // Arm GPU-composited SVG bar rises inside this card
-          const bars = el.querySelectorAll('svg rect[rx="3"], svg rect[rx="5"]');
-          for (let b = 0; b < bars.length; b++) {
-            const bar = bars[b];
-            if (bar.dataset.fcBarArmed) continue;
-            bar.dataset.fcBarArmed = '1';
-            bar.style.setProperty('--fc-bar-delay', `${90 + Math.min(b, 14) * 24}ms`);
-            bar.classList.add('fc-svg-bar');
-          }
         }
 
         if (inView) {
@@ -548,7 +791,6 @@ function useFluidCinematicMotion(containerRef, deps = []) {
         }
       }
 
-      // Double-rAF guarantees the browser paints the starting state before transitioning in
       if (immediateReveal.length) {
         requestAnimationFrame(() => {
           requestAnimationFrame(() => {
@@ -556,11 +798,12 @@ function useFluidCinematicMotion(containerRef, deps = []) {
           });
         });
       }
+
+      registerCharts();
     };
 
     registerElements();
 
-    // Debounce MutationObserver to 1 rAF and ignore non-element mutations
     let mutRaf = 0;
     const mutObserver = new MutationObserver((mutations) => {
       let hasNewElements = false;
@@ -585,7 +828,18 @@ function useFluidCinematicMotion(containerRef, deps = []) {
     return () => {
       if (mutRaf) cancelAnimationFrame(mutRaf);
       observer.disconnect();
+      chartObserver.disconnect();
       mutObserver.disconnect();
+      trackedCharts.forEach((svg) => {
+        clearChartTimers(svg);
+        if (svg._fcAttrObs) {
+          svg._fcAttrObs.disconnect();
+          svg._fcAttrObs = null;
+        }
+        delete svg.dataset.fcChartState;
+        delete svg.dataset.fcChartSig;
+      });
+      trackedCharts.clear();
     };
   }, deps);
 }
@@ -12558,23 +12812,6 @@ html, body {
 
             .fc-expand-row {
               animation: fcExpandIn 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
-            }
-
-            /* GPU-composited SVG Bar Rise inside charts */
-            .fc-svg-bar {
-              transform-box: fill-box;
-              transform-origin: center bottom;
-              transition:
-                transform 720ms cubic-bezier(0.16, 1, 0.3, 1) var(--fc-bar-delay, 90ms),
-                opacity 480ms ease-out var(--fc-bar-delay, 90ms);
-            }
-            .fc-pending .fc-svg-bar {
-              transform: scaleY(0.01);
-              opacity: 0;
-            }
-            .fc-visible .fc-svg-bar {
-              transform: scaleY(1);
-              opacity: 1;
             }
 
             /* Modal Entrances */
