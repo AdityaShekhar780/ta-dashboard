@@ -369,7 +369,6 @@ function CountUpNum({
     [decimals, prefix, suffix, formatInt, formatter]
   );
 
-  // Initial static render (updates happen directly on the text node with 0 React re-renders)
   const initialText = useMemo(() => formatNum(value), []);
 
   useEffect(() => {
@@ -377,7 +376,6 @@ function CountUpNum({
     if (!el) return;
 
     const writeText = (str) => {
-      // Mutating nodeValue avoids childList MutationObserver triggers completely
       if (el.firstChild && el.firstChild.nodeType === 3) {
         el.firstChild.nodeValue = str;
       } else {
@@ -410,7 +408,6 @@ function CountUpNum({
 
     const tick = (now) => {
       const progress = Math.min(1, (now - startTime) / duration);
-      // Expo ease-out for silky landing
       const eased = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
       writeText(formatNum(startVal + (target - startVal) * eased));
       if (progress < 1) {
@@ -437,7 +434,7 @@ function useFluidCinematicMotion(containerRef, deps = []) {
       window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduced) return;
 
-    // 1. Card & Section Scroll Reveals
+    // 1. Lightweight Scroll Reveal for Cards & Panels (no MutationObserver overhead)
     const REVEAL_SELECTORS = [
       '.panel',
       '.opt6-kpi-grid > *',
@@ -460,43 +457,71 @@ function useFluidCinematicMotion(containerRef, deps = []) {
       el.dataset.fcState = 'done';
       el.classList.remove('fc-pending');
       el.classList.add('fc-visible');
-
-      const cleanup = () => {
+      setTimeout(() => {
         el.classList.add('fc-settled');
         el.style.removeProperty('--fc-delay');
-      };
-      el.addEventListener('transitionend', cleanup, { once: true });
-      setTimeout(cleanup, 950);
+      }, 720);
     };
 
     const observer = new IntersectionObserver(
       (entries) => {
-        const toReveal = [];
         for (let i = 0; i < entries.length; i++) {
           if (entries[i].isIntersecting) {
-            toReveal.push(entries[i].target);
-            observer.unobserve(entries[i].target);
+            const target = entries[i].target;
+            observer.unobserve(target);
+            revealNode(target);
           }
         }
-        if (toReveal.length) {
-          requestAnimationFrame(() => {
-            toReveal.forEach(revealNode);
-          });
-        }
       },
-      {
-        threshold: 0.01,
-        rootMargin: '40px 0px 40px 0px',
-      }
+      { threshold: 0.01, rootMargin: '60px 0px 60px 0px' }
     );
 
-    // 2. Line & Bar-Line Chart Motion Engine (Stroke Draw + Bar Cascade · Cinematic 1.65s · Replay on Every Scroll)
-    const DUR_LINE = 1650;
-    const DUR_BAR = 1050;
+    const nodes = Array.from(root.querySelectorAll(REVEAL_SELECTORS));
+    const viewportLimit = window.innerHeight + 60;
+    const toArm = [];
+
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i];
+      if (el.dataset.fcState === 'done') continue;
+      if (el.classList.contains('panel') && el.querySelector(MULTI_CARD_CHILD)) {
+        el.dataset.fcState = 'done';
+        continue;
+      }
+      if (el.closest('[data-screenshot-mode="true"]')) {
+        el.dataset.fcState = 'done';
+        continue;
+      }
+      const inView = el.getBoundingClientRect().top < viewportLimit;
+      const parent = el.parentElement;
+      const idx = parent ? Math.max(0, Array.prototype.indexOf.call(parent.children, el)) : 0;
+      toArm.push({ el, inView, idx });
+    }
+
+    const immediate = [];
+    for (let i = 0; i < toArm.length; i++) {
+      const { el, inView, idx } = toArm[i];
+      if (el.dataset.fcState !== 'armed') {
+        el.dataset.fcState = 'armed';
+        el.style.setProperty('--fc-delay', `${Math.min(idx, 4) * 40}ms`);
+        el.classList.add('fc-block', 'fc-pending');
+      }
+      if (inView) immediate.push(el);
+      else observer.observe(el);
+    }
+
+    let revealRaf = 0;
+    if (immediate.length) {
+      revealRaf = requestAnimationFrame(() => {
+        immediate.forEach(revealNode);
+      });
+    }
+
+    // 2. Lightweight GPU Chart Motion (Stroke Draw + Bar Cascade · 1.25s · Play Once on Scroll-In)
+    const DUR_LINE = 1250;
+    const DUR_BAR = 780;
     const EASE_LINE = 'cubic-bezier(0.22, 1, 0.36, 1)';
     const EASE_BAR = 'cubic-bezier(0.16, 1, 0.3, 1)';
-    const EASE_DOT = 'cubic-bezier(0.34, 1.56, 0.64, 1)';
-    const trackedCharts = new Set();
+    const timers = [];
 
     const isChartSvg = (svg) => {
       if (!svg || svg.closest('[data-screenshot-mode="true"]')) return false;
@@ -507,29 +532,7 @@ function useFluidCinematicMotion(containerRef, deps = []) {
       );
     };
 
-    const clearChartTimers = (svg) => {
-      if (Array.isArray(svg._fcTimers)) {
-        svg._fcTimers.forEach((id) => clearTimeout(id));
-      }
-      svg._fcTimers = [];
-      if (svg._fcReplayTimer) {
-        clearTimeout(svg._fcReplayTimer);
-        svg._fcReplayTimer = 0;
-      }
-      if (svg._fcRaf1) cancelAnimationFrame(svg._fcRaf1);
-      if (svg._fcRaf2) cancelAnimationFrame(svg._fcRaf2);
-      svg._fcRaf1 = 0;
-      svg._fcRaf2 = 0;
-    };
-
-    const getChartParts = (svg) => {
-      const vb = (svg.getAttribute('viewBox') || '0 0 800 300')
-        .trim()
-        .split(/[\s,]+/)
-        .map(Number);
-      const vbW = vb[2] || 800;
-      const vbH = vb[3] || 300;
-
+    const prepChart = (svg) => {
       const bars = Array.from(svg.querySelectorAll('rect[rx="3"], rect[rx="5"]')).filter(
         (r) => (r.getAttribute('fill') || '').toLowerCase() !== 'transparent'
       );
@@ -537,153 +540,60 @@ function useFluidCinematicMotion(containerRef, deps = []) {
         (a, b) => parseFloat(a.getAttribute('x') || '0') - parseFloat(b.getAttribute('x') || '0')
       );
 
-      const solidLines = [];
-      const dashedLines = [];
-      Array.from(svg.querySelectorAll('polyline, path[fill="none"]')).forEach((el) => {
-        if (el.getAttribute('stroke-dasharray')) dashedLines.push(el);
-        else solidLines.push(el);
+      const solidLines = Array.from(svg.querySelectorAll('polyline, path[fill="none"]')).filter(
+        (el) => !el.getAttribute('stroke-dasharray')
+      );
+
+      const lineLengths = solidLines.map((line) => {
+        try {
+          return Math.max(1, Math.ceil(line.getTotalLength()));
+        } catch {
+          return 1200;
+        }
       });
-
-      const areas = Array.from(svg.querySelectorAll('path')).filter((p) => {
-        const f = (p.getAttribute('fill') || '').trim().toLowerCase();
-        return f && f !== 'none' && f !== 'transparent';
-      });
-
-      const dots = Array.from(svg.querySelectorAll('circle'));
-      const valueLabels = Array.from(svg.querySelectorAll('text')).filter((t) => {
-        const anchor = (t.getAttribute('text-anchor') || '').toLowerCase();
-        const y = parseFloat(t.getAttribute('y') || '0');
-        return anchor === 'middle' && y > 0 && y < vbH - 22;
-      });
-
-      return { vbW, vbH, bars, solidLines, dashedLines, areas, dots, valueLabels };
-    };
-
-    const getChartDataSig = (svg) => {
-      const { bars, solidLines, dashedLines, areas } = getChartParts(svg);
-      const parts = [];
-      solidLines.forEach((l) => parts.push(l.getAttribute('points') || l.getAttribute('d') || ''));
-      dashedLines.forEach((l) => parts.push(l.getAttribute('d') || ''));
-      areas.forEach((a) => parts.push(a.getAttribute('d') || ''));
-      bars.forEach((b) => parts.push(`${b.getAttribute('x')}:${b.getAttribute('height')}`));
-      return parts.join('|');
-    };
-
-    const resetChartSvg = (svg) => {
-      clearChartTimers(svg);
-      svg.dataset.fcChartState = 'ready';
-      const { bars, solidLines, dashedLines, areas, dots, valueLabels } = getChartParts(svg);
 
       bars.forEach((bar) => {
         bar.style.transition = 'none';
         bar.style.transformBox = 'fill-box';
         bar.style.transformOrigin = 'center bottom';
-        bar.style.transform = 'scaleY(0.01)';
+        bar.style.transform = 'scaleY(0.02)';
         bar.style.opacity = '0';
       });
 
-      solidLines.forEach((line) => {
-        let len = 1200;
-        try {
-          len = Math.max(1, Math.ceil(line.getTotalLength()));
-        } catch {}
+      solidLines.forEach((line, idx) => {
+        const len = lineLengths[idx];
         line.style.transition = 'none';
         line.style.strokeDasharray = `${len}px`;
         line.style.strokeDashoffset = `${len}px`;
-        line.style.opacity = '0.92';
       });
 
-      dashedLines.forEach((line) => {
-        line.style.transition = 'none';
-        line.style.clipPath = 'inset(-12px 100% -12px 0)';
-        line.style.opacity = '0';
-      });
-
-      areas.forEach((area) => {
-        area.style.transition = 'none';
-        area.style.clipPath = 'inset(0 100% 0 0)';
-        area.style.opacity = '0';
-      });
-
-      dots.forEach((dot) => {
-        dot.style.transition = 'none';
-        dot.style.transformBox = 'fill-box';
-        dot.style.transformOrigin = 'center';
-        dot.style.transform = 'scale(0.01)';
-        dot.style.opacity = '0';
-      });
-
-      valueLabels.forEach((lbl) => {
-        lbl.style.transition = 'none';
-        lbl.style.opacity = '0';
-      });
+      svg._fcParts = { bars, solidLines };
     };
 
-    const playChartSvg = (svg) => {
-      resetChartSvg(svg);
-      svg.dataset.fcChartState = 'playing';
-      svg.dataset.fcChartSig = getChartDataSig(svg);
+    const playChart = (svg) => {
+      if (svg.dataset.fcChartPlayed === '1') return;
+      svg.dataset.fcChartPlayed = '1';
+      const { bars = [], solidLines = [] } = svg._fcParts || {};
+      const lineBaseDelay = bars.length > 0 ? 180 : 40;
 
-      const { vbW, bars, solidLines, dashedLines, areas, dots, valueLabels } = getChartParts(svg);
-      const hasBars = bars.length > 0;
-      const lineBaseDelay = hasBars ? 260 : 80;
+      requestAnimationFrame(() => {
+        bars.forEach((bar, i) => {
+          const delay = Math.min(i, 24) * 28;
+          bar.style.transition = `transform ${DUR_BAR}ms ${EASE_BAR} ${delay}ms, opacity 420ms ease-out ${delay}ms`;
+          bar.style.transform = 'scaleY(1)';
+          bar.style.opacity = '1';
+        });
 
-      svg._fcRaf1 = requestAnimationFrame(() => {
-        svg._fcRaf2 = requestAnimationFrame(() => {
-          bars.forEach((bar, i) => {
-            const delay = Math.min(i, 28) * 38;
-            bar.style.transition = `transform ${DUR_BAR}ms ${EASE_BAR} ${delay}ms, opacity 520ms ease-out ${delay}ms`;
-            bar.style.transform = 'scaleY(1)';
-            bar.style.opacity = '1';
-          });
-
-          areas.forEach((area, i) => {
-            const delay = 140 + i * 180;
-            area.style.transition = `clip-path ${DUR_LINE}ms ${EASE_LINE} ${delay}ms, opacity 850ms ease-out ${delay}ms`;
-            area.style.clipPath = 'inset(0 0% 0 0)';
-            area.style.opacity = '1';
-          });
-
-          solidLines.forEach((line, i) => {
-            const delay = lineBaseDelay + i * 210;
-            line.style.transition = `stroke-dashoffset ${DUR_LINE}ms ${EASE_LINE} ${delay}ms, opacity 420ms ease-out ${delay}ms`;
-            line.style.strokeDashoffset = '0px';
-            line.style.opacity = '1';
-
-            const tid = setTimeout(() => {
-              if (svg.dataset.fcChartState === 'playing') {
-                line.style.transition = 'none';
-                line.style.strokeDasharray = 'none';
-              }
-            }, delay + DUR_LINE + 80);
-            svg._fcTimers.push(tid);
-          });
-
-          dashedLines.forEach((line, i) => {
-            const delay = lineBaseDelay + (solidLines.length ? 180 : 60) + i * 160;
-            line.style.transition = `clip-path ${DUR_LINE}ms ${EASE_LINE} ${delay}ms, opacity 520ms ease-out ${delay}ms`;
-            line.style.clipPath = 'inset(-12px 0% -12px 0)';
-            line.style.opacity = '1';
-          });
-
-          const xRatio = (xVal) => Math.max(0, Math.min(1, xVal / Math.max(1, vbW)));
-
-          dots.forEach((dot) => {
-            const cx = parseFloat(dot.getAttribute('cx') || '0');
-            const delay = Math.round(lineBaseDelay + 140 + xRatio(cx) * (DUR_LINE * 0.72));
-            dot.style.transition = `transform 460ms ${EASE_DOT} ${delay}ms, opacity 320ms ease-out ${delay}ms`;
-            dot.style.transform = 'scale(1)';
-            dot.style.opacity = '1';
-          });
-
-          valueLabels.forEach((lbl) => {
-            const x = parseFloat(lbl.getAttribute('x') || '0');
-            const delay = Math.round(
-              (hasBars ? 240 : lineBaseDelay + 220) + xRatio(x) * (DUR_LINE * 0.68)
-            );
-            lbl.style.transition = `opacity 480ms ease-out ${delay}ms`;
-            lbl.style.opacity = '1';
-          });
+        solidLines.forEach((line, i) => {
+          const delay = lineBaseDelay + i * 160;
+          line.style.transition = `stroke-dashoffset ${DUR_LINE}ms ${EASE_LINE} ${delay}ms`;
+          line.style.strokeDashoffset = '0px';
+          timers.push(
+            setTimeout(() => {
+              line.style.transition = 'none';
+              line.style.strokeDasharray = 'none';
+            }, delay + DUR_LINE + 60)
+          );
         });
       });
     };
@@ -691,155 +601,28 @@ function useFluidCinematicMotion(containerRef, deps = []) {
     const chartObserver = new IntersectionObserver(
       (entries) => {
         for (let i = 0; i < entries.length; i++) {
-          const entry = entries[i];
-          const svg = entry.target;
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.12) {
-            if (svg.dataset.fcChartState !== 'playing') {
-              playChartSvg(svg);
-            }
-          } else if (!entry.isIntersecting) {
-            // Reset only after completely leaving the viewport so scrolling back replays smoothly
-            if (svg.dataset.fcChartState === 'playing') {
-              resetChartSvg(svg);
-            }
+          if (entries[i].isIntersecting) {
+            const svg = entries[i].target;
+            chartObserver.unobserve(svg);
+            playChart(svg);
           }
         }
       },
-      { threshold: [0, 0.12] }
+      { threshold: 0.1 }
     );
 
-    const registerCharts = () => {
-      const svgs = Array.from(root.querySelectorAll('svg'));
-      for (let i = 0; i < svgs.length; i++) {
-        const svg = svgs[i];
-        if (!isChartSvg(svg)) continue;
-
-        if (!trackedCharts.has(svg)) {
-          trackedCharts.add(svg);
-          svg.dataset.fcChartSig = getChartDataSig(svg);
-          resetChartSvg(svg);
-          chartObserver.observe(svg);
-
-          // Replay cleanly if chart data changes via BU/Period/View-Mode filters (ignores hover state)
-          const attrObs = new MutationObserver(() => {
-            const nextSig = getChartDataSig(svg);
-            if (!nextSig || nextSig === svg.dataset.fcChartSig) return;
-            svg.dataset.fcChartSig = nextSig;
-            if (svg.dataset.fcChartState !== 'playing') return;
-            if (svg._fcReplayTimer) clearTimeout(svg._fcReplayTimer);
-            svg._fcReplayTimer = setTimeout(() => {
-              svg._fcReplayTimer = 0;
-              if (svg.isConnected && svg.dataset.fcChartState === 'playing') {
-                playChartSvg(svg);
-              }
-            }, 90);
-          });
-          attrObs.observe(svg, {
-            childList: true,
-            subtree: true,
-            attributes: true,
-            attributeFilter: ['d', 'points', 'height'],
-          });
-          svg._fcAttrObs = attrObs;
-        }
-      }
-    };
-
-    const registerElements = () => {
-      const nodes = Array.from(root.querySelectorAll(REVEAL_SELECTORS));
-      const viewportLimit = window.innerHeight + 40;
-
-      // Phase 1: Batch ALL DOM reads first
-      const candidates = [];
-      for (let i = 0; i < nodes.length; i++) {
-        const el = nodes[i];
-        if (el.dataset.fcState === 'done') continue;
-
-        if (el.classList.contains('panel') && el.querySelector(MULTI_CARD_CHILD)) {
-          el.dataset.fcState = 'done';
-          continue;
-        }
-
-        const isScreenshot = Boolean(el.closest('[data-screenshot-mode="true"]'));
-        const top = el.getBoundingClientRect().top;
-        const parent = el.parentElement;
-        const siblingIdx = parent ? Math.max(0, Array.prototype.indexOf.call(parent.children, el)) : 0;
-
-        candidates.push({ el, isScreenshot, inView: top < viewportLimit, siblingIdx });
-      }
-
-      // Phase 2: Batch ALL DOM writes after reads finish
-      const immediateReveal = [];
-      for (let i = 0; i < candidates.length; i++) {
-        const { el, isScreenshot, inView, siblingIdx } = candidates[i];
-        if (isScreenshot) {
-          el.dataset.fcState = 'done';
-          continue;
-        }
-
-        if (el.dataset.fcState !== 'armed') {
-          el.dataset.fcState = 'armed';
-          const delayMs = Math.min(siblingIdx, 5) * 48;
-          el.style.setProperty('--fc-delay', `${delayMs}ms`);
-          el.classList.add('fc-block', 'fc-pending');
-        }
-
-        if (inView) {
-          immediateReveal.push(el);
-        } else {
-          observer.observe(el);
-        }
-      }
-
-      if (immediateReveal.length) {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            immediateReveal.forEach(revealNode);
-          });
-        });
-      }
-
-      registerCharts();
-    };
-
-    registerElements();
-
-    let mutRaf = 0;
-    const mutObserver = new MutationObserver((mutations) => {
-      let hasNewElements = false;
-      for (let i = 0; i < mutations.length; i++) {
-        const added = mutations[i].addedNodes;
-        for (let j = 0; j < added.length; j++) {
-          if (added[j].nodeType === 1) {
-            hasNewElements = true;
-            break;
-          }
-        }
-        if (hasNewElements) break;
-      }
-      if (!hasNewElements || mutRaf) return;
-      mutRaf = requestAnimationFrame(() => {
-        mutRaf = 0;
-        registerElements();
-      });
+    const chartSvgs = Array.from(root.querySelectorAll('svg')).filter(isChartSvg);
+    chartSvgs.forEach((svg) => {
+      delete svg.dataset.fcChartPlayed;
+      prepChart(svg);
+      chartObserver.observe(svg);
     });
-    mutObserver.observe(root, { childList: true, subtree: true });
 
     return () => {
-      if (mutRaf) cancelAnimationFrame(mutRaf);
+      if (revealRaf) cancelAnimationFrame(revealRaf);
+      timers.forEach((t) => clearTimeout(t));
       observer.disconnect();
       chartObserver.disconnect();
-      mutObserver.disconnect();
-      trackedCharts.forEach((svg) => {
-        clearChartTimers(svg);
-        if (svg._fcAttrObs) {
-          svg._fcAttrObs.disconnect();
-          svg._fcAttrObs = null;
-        }
-        delete svg.dataset.fcChartState;
-        delete svg.dataset.fcChartSig;
-      });
-      trackedCharts.clear();
     };
   }, deps);
 }
@@ -916,7 +699,6 @@ function AccessGate({ children }) {
 
   return children({ currentUser, onSignOut: () => { localStorage.removeItem('ta_dashboard_user'); setCurrentUser(null); } });
 }
-
 /* ---------- Total Positions Breakdown Modal (Overall / Replacement / New Roles + Clickable Pills -> Job List) ---------- */
 
 function TotalPositionsModal({
@@ -1561,6 +1343,7 @@ function TotalPositionsModal({
     </div>
   );
 }
+
 /* ---------- Pending Positions Breakdown Modal (Clickable Cards & Table Cells -> Job List & Full Details) ---------- */
 
 function PendingPositionsModal({ open, onClose, scopeBUs = [], allJobs = [], kpi = {}, selectedBu, unitTitle }) {
@@ -2000,7 +1783,6 @@ function PendingPositionsModal({ open, onClose, scopeBUs = [], allJobs = [], kpi
     </div>
   );
 }
-
 /* ---------- Jobs With < 5 CVs Modal ---------- */
 
 function CvLess5Modal({ open, onClose, jobs = [], selectedBu, unitTitle }) {
@@ -2114,6 +1896,7 @@ function CvLess5Modal({ open, onClose, jobs = [], selectedBu, unitTitle }) {
     </div>
   );
 }
+
 /* ---------- Current Month Attrition Modal (BU Summary -> Clickable Pills -> Exited Employee List) ---------- */
 
 function CurrentMonthAttritionModal({
@@ -2710,6 +2493,7 @@ function CurrentMonthAttritionModal({
     </div>
   );
 }
+
 /* ---------- Candidate Details Modal (Updated with Department, CTC Details & % Increment) ---------- */
 
 function CandidateModal({ modalData, onClose }) {
@@ -2850,7 +2634,6 @@ function CandidateModal({ modalData, onClose }) {
     </div>
   );
 }
-
 /* ---------- Month-on-Month Line Chart ---------- */
 
 function MomLineChart({ series, selectedBu, onSelectPoint }) {
@@ -5255,7 +5038,6 @@ function RecruitmentFunnelAndBifurcationSection({
     </section>
   );
 }
-
 /* ---------- Cost Analysis: MoM Team ROI & Cost Per Hire (CPH) Section ---------- */
 
 const CHANNEL_CTC_LIST = [
@@ -7982,7 +7764,6 @@ function RecruiterPerformanceSection({
     </section>
   );
 }
-
 /* ---------- Compliance & SLA Tracker Section ---------- */
 
 const COMP_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -8634,6 +8415,7 @@ function ComplianceSection({ compliance = [] }) {
     </section>
   );
 }
+
 /* ---------- Daily Recruitment Snapshot Section ---------- */
 
 const MONTH_SHORT_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -9729,7 +9511,6 @@ function DailyReportSection({ dailyReport }) {
     </section>
   );
 }
-
 /* ---------- small chart pieces & expandable rows ---------- */
 
 const PILL_VARIANTS = {
@@ -10339,9 +10120,9 @@ function BuJobsRow({ buLabel, allJobs, onOpenJobModal, selectedHm = 'all' }) {
                     <td className="n">{fmt(j.r2Select)}</td>
                     <td className="n">{fmt(j.candidatesR3)}</td>
                     <td className="n">{fmt(j.r3Select)}</td>
-                    <td className="n"><MetricCellButton value={j.yetToOffer} onClick={() => onOpenJobModal(j, 'yetToOffer')} /></td>
-                    <td className="n"><MetricCellButton value={j.offered} onClick={() => onOpenJobModal(j, 'offered')} /></td>
-                    <td className="n"><MetricCellButton value={j.joined} onClick={() => onOpenJobModal(j, 'joined')} /></td>
+                    <td className="n"><MetricCellButton value={j.yetToOffer} variant="yetToOffer" onClick={() => onOpenJobModal(j, 'yetToOffer')} /></td>
+                    <td className="n"><MetricCellButton value={j.offered} variant="offered" onClick={() => onOpenJobModal(j, 'offered')} /></td>
+                    <td className="n"><MetricCellButton value={j.joined} variant="joined" onClick={() => onOpenJobModal(j, 'joined')} /></td>
                     <td className="n strong">{fmt(j.pending)}</td>
                   </tr>
                 );
@@ -10520,6 +10301,7 @@ function mergeFunnelAnalytics(muFa = {}, tetrFa = {}) {
     byBuAndRecruiter,
   };
 }
+
 /* ---------- Option 2: Dual-Brand Lockup (Masters' Union | TETR) ---------- */
 
 function DualBrandLockup({ activeUnit = 'overall' }) {
@@ -10643,6 +10425,7 @@ function DualBrandLockup({ activeUnit = 'overall' }) {
     </div>
   );
 }
+
 /* ---------- Attrition & Retention Analytics Section ---------- */
 
 const SALARY_BRACKETS = [
@@ -10903,7 +10686,6 @@ function AttritionAnalyticsSection({
 
     const startYm = activeMonths[0];
 
-    // Opening HC at start of first month: joined before startYm (or blank DOJ) AND not exited before startYm
     let runningHc = 0;
     const runningSalaryHc = makeBracketMap();
     let untaggedRunning = 0;
@@ -11218,7 +11000,6 @@ function AttritionAnalyticsSection({
       }
     });
 
-    // Compute closing HC & true attrition rate %
     const rows = Object.values(map)
       .map((item) => {
         const avgHc = (item.opening + item.active) / 2;
@@ -12392,7 +12173,6 @@ function AttritionAnalyticsSection({
     </section>
   );
 }
-
 /* ---------- Authenticated Motion Wrapper (Mounts after AccessGate verifies) ---------- */
 
 function MotionShell({ deps, children }) {
@@ -12434,40 +12214,6 @@ export default function Dashboard({ unitKey = 'overall' }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
-  // Zero-Reflow Glass Cursor Glow on KPI Cards
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const reduced =
-      window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) return;
-
-    let rafId = 0;
-    let lastCard = null;
-    let lastEvt = null;
-
-    const updateGlow = () => {
-      rafId = 0;
-      if (!lastCard || !lastEvt) return;
-      const rect = lastCard.getBoundingClientRect();
-      lastCard.style.setProperty('--mx', `${lastEvt.clientX - rect.left}px`);
-      lastCard.style.setProperty('--my', `${lastEvt.clientY - rect.top}px`);
-    };
-
-    const onPointerMove = (e) => {
-      const card = e.target?.closest?.('.opt6-kpi-card');
-      if (!card) return;
-      lastCard = card;
-      lastEvt = e;
-      if (!rafId) rafId = requestAnimationFrame(updateGlow);
-    };
-
-    window.addEventListener('pointermove', onPointerMove, { passive: true });
-    return () => {
-      window.removeEventListener('pointermove', onPointerMove);
-      if (rafId) cancelAnimationFrame(rafId);
-    };
   }, []);
 
   const renderBuNum = (val, style) => {
@@ -12712,6 +12458,7 @@ export default function Dashboard({ unitKey = 'overall' }) {
     () => (data ? data.checks.filter((c) => bu === 'all' || c.businessUnit === bu) : []),
     [data, bu]
   );
+
   const currentMonthAttrition = useMemo(() => {
     const currentYm = todayIST().slice(0, 7);
     const monthLabel = formatYearMonth(currentYm);
@@ -12740,7 +12487,6 @@ export default function Dashboard({ unitKey = 'overall' }) {
       return buMap[key];
     };
 
-    // Preserve official BU order first
     scopeBUs.forEach((b) => ensureBu(b.label));
 
     const exitRecords = [];
@@ -12817,26 +12563,26 @@ export default function Dashboard({ unitKey = 'overall' }) {
   return (
     <AccessGate>
       {({ currentUser, onSignOut }) => (
-        <MotionShell deps={[mainSectionTab, activeUnit, Boolean(data)]}>
+        <MotionShell deps={[mainSectionTab, activeUnit, bu, Boolean(data)]}>
           <style jsx global>{`
-:root {
+            :root {
               color-scheme: dark;
               --aurora-strength: 1.80;
-              --glass-alpha: 0.16;
-              --glass-blur: 28px;
+              --glass-alpha: 0.56;
+              --glass-blur: 10px;
               --opt6-bg: #050912;
               --opt6-surface: #0f172a;
-              --opt6-surface-soft: rgba(15, 23, 42, var(--glass-alpha));
+              --opt6-surface-soft: rgba(15, 23, 42, 0.58);
               --opt6-glass-sheen: linear-gradient(
                 145deg,
-                rgba(255, 255, 255, 0.11) 0%,
-                rgba(15, 23, 42, var(--glass-alpha)) 52%,
-                rgba(8, 13, 24, 0.22) 100%
+                rgba(30, 41, 59, 0.56) 0%,
+                rgba(15, 23, 42, 0.68) 54%,
+                rgba(8, 13, 24, 0.78) 100%
               );
-              --opt6-border: rgba(255, 255, 255, 0.15);
-              --opt6-border-strong: rgba(255, 255, 255, 0.26);
+              --opt6-border: rgba(255, 255, 255, 0.14);
+              --opt6-border-strong: rgba(255, 255, 255, 0.25);
             }
-html, body {
+            html, body {
               background-color: var(--opt6-bg) !important;
               color: #f1f5f9 !important;
               font-family: var(--font-body), 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
@@ -12853,39 +12599,34 @@ html, body {
               color: #f1f5f9 !important;
               overflow-x: clip;
             }
-            /* Fixed Full-Page Multi-Tone Aurora Mesh (1.80x Strength, Static for Smooth Scroll) */
+            /* Fixed Full-Page Multi-Tone Aurora Mesh (Single GPU Layer for Smooth Scroll) */
             .page::before {
               content: '';
               position: fixed;
               inset: 0;
               z-index: 0;
               pointer-events: none;
-              background:
-                radial-gradient(960px 600px at 8% 8%, rgba(16, 185, 129, 0.43), transparent 65%),
-                radial-gradient(820px 520px at 36% 24%, rgba(6, 182, 212, 0.25), transparent 68%),
-                radial-gradient(800px 500px at 90% 4%, rgba(234, 179, 8, 0.31), transparent 64%),
-                radial-gradient(860px 640px at 78% 52%, rgba(99, 102, 241, 0.23), transparent 70%),
-                radial-gradient(880px 560px at 14% 88%, rgba(20, 184, 166, 0.29), transparent 68%),
-                radial-gradient(700px 480px at 88% 92%, rgba(245, 158, 11, 0.22), transparent 68%),
-                linear-gradient(160deg, #07101f 0%, #050912 48%, #080d18 100%);
-            }
-            /* Subtle Top Specular Sheen & Soft Vignette for Text Legibility */
-            .page::after {
-              content: '';
-              position: fixed;
-              inset: 0;
-              z-index: 0;
-              pointer-events: none;
+              transform: translateZ(0);
               background:
                 radial-gradient(120% 80% at 50% 0%, rgba(255, 255, 255, 0.04), transparent 55%),
-                radial-gradient(100% 100% at 50% 50%, rgba(2, 6, 15, 0.14) 40%, rgba(2, 6, 15, 0.48) 100%);
+                radial-gradient(960px 600px at 8% 8%, rgba(16, 185, 129, 0.40), transparent 65%),
+                radial-gradient(820px 520px at 36% 24%, rgba(6, 182, 212, 0.24), transparent 68%),
+                radial-gradient(800px 500px at 90% 4%, rgba(234, 179, 8, 0.28), transparent 64%),
+                radial-gradient(860px 640px at 78% 52%, rgba(99, 102, 241, 0.22), transparent 70%),
+                radial-gradient(880px 560px at 14% 88%, rgba(20, 184, 166, 0.26), transparent 68%),
+                radial-gradient(700px 480px at 88% 92%, rgba(245, 158, 11, 0.20), transparent 68%),
+                linear-gradient(160deg, #07101f 0%, #050912 48%, #080d18 100%);
+            }
+            .page::after {
+              display: none !important;
             }
             .page > header.top,
             .page > main.wrap {
               position: relative;
               z-index: 1;
             }
-/* Headings & Hero KPI Numerals — Plus Jakarta Sans (-0.028em) */
+
+            /* Headings & Hero KPI Numerals — Plus Jakarta Sans (-0.028em) */
             h1, h2, h3, h4,
             .opt6-title-row h1,
             .panel h2,
@@ -12926,7 +12667,7 @@ html, body {
               }
             }
 
-            /* Unified Crystal-Glass Panels Across Every Tab */
+            /* Unified Crystal-Glass Panels (No heavy backdrop-filter on scrolling panels for 60/120fps) */
             .panel,
             section.panel,
             .figs > div {
@@ -12934,12 +12675,12 @@ html, body {
               border: 1px solid var(--opt6-border) !important;
               border-radius: 14px !important;
               color: #f1f5f9 !important;
-              backdrop-filter: blur(var(--glass-blur)) saturate(165%);
-              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
+              backdrop-filter: none !important;
+              -webkit-backdrop-filter: none !important;
               box-shadow:
-                inset 0 1px 0 rgba(255, 255, 255, 0.18),
+                inset 0 1px 0 rgba(255, 255, 255, 0.14),
                 inset 0 -1px 0 rgba(255, 255, 255, 0.04),
-                0 14px 40px rgba(0, 0, 0, 0.36);
+                0 12px 32px rgba(0, 0, 0, 0.32);
             }
             .panel h2,
             section.panel h2,
@@ -12962,15 +12703,15 @@ html, body {
               position: relative;
               background: linear-gradient(
                 180deg,
-                rgba(15, 23, 42, 0.28) 0%,
-                rgba(9, 14, 24, 0.18) 100%
+                rgba(15, 23, 42, 0.56) 0%,
+                rgba(9, 14, 24, 0.44) 100%
               ) !important;
               border-top: none !important;
               border-bottom: none !important;
               padding: 10px 0 16px !important;
               margin-bottom: 18px !important;
-              backdrop-filter: blur(var(--glass-blur)) saturate(170%);
-              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(170%);
+              backdrop-filter: blur(var(--glass-blur)) saturate(145%);
+              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(145%);
               box-shadow:
                 inset 0 1px 0 rgba(255, 255, 255, 0.14),
                 0 12px 34px rgba(0, 0, 0, 0.3);
@@ -13000,8 +12741,6 @@ html, body {
               background: rgba(234, 179, 8, 0.14) !important;
               border: 1px solid rgba(234, 179, 8, 0.5) !important;
               color: #fde047 !important;
-              backdrop-filter: blur(14px);
-              -webkit-backdrop-filter: blur(14px);
               box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
             }
             header.top .refresh:hover:not(:disabled) {
@@ -13055,18 +12794,18 @@ html, body {
               flex-shrink: 0;
             }
 
-            /* Option 2: Dual-Brand Lockup in Title Bar */
-.opt6-brand-lockup {
-           display: inline-flex;
-           align-items: center;
-           gap: 12px;
-           padding: 5px 12px;
-           border-radius: 9px;
-           background: rgba(15, 23, 42, 0.62);
-           border: 1px solid rgba(148, 163, 184, 0.18);
-           box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-           margin-right: 4px;
-         }
+            /* Dual-Brand Lockup in Title Bar */
+            .opt6-brand-lockup {
+              display: inline-flex;
+              align-items: center;
+              gap: 12px;
+              padding: 5px 12px;
+              border-radius: 9px;
+              background: rgba(15, 23, 42, 0.62);
+              border: 1px solid rgba(148, 163, 184, 0.18);
+              box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+              margin-right: 4px;
+            }
             .opt6-brand-item {
               display: inline-flex;
               align-items: center;
@@ -13090,7 +12829,7 @@ html, body {
               gap: 3px;
               padding: 3px;
               border-radius: 10px;
-              background: rgba(255, 255, 255, 0.04);
+              background: rgba(15, 23, 42, 0.56);
               border: 1px solid var(--opt6-border);
               width: fit-content;
               flex-wrap: wrap;
@@ -13134,20 +12873,20 @@ html, body {
             }
 
             /* Compact Header Conversion Ticker Shell */
-.opt6-ticker-shell {
-           display: inline-flex;
-           align-items: center;
-           flex-wrap: wrap;
-           gap: 2px;
-           padding: 4px 6px;
-           border-radius: 11px;
-           background: rgba(15, 23, 42, 0.72);
-           border: 1px solid var(--opt6-border-strong);
-           box-shadow:
-             inset 0 1px 0 rgba(255, 255, 255, 0.07),
-             0 6px 20px rgba(0, 0, 0, 0.28);
-         }
-.opt6-ticker-badge {
+            .opt6-ticker-shell {
+              display: inline-flex;
+              align-items: center;
+              flex-wrap: wrap;
+              gap: 2px;
+              padding: 4px 6px;
+              border-radius: 11px;
+              background: rgba(15, 23, 42, 0.66);
+              border: 1px solid var(--opt6-border-strong);
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.09),
+                0 6px 20px rgba(0, 0, 0, 0.28);
+            }
+            .opt6-ticker-badge {
               display: flex;
               flex-direction: column;
               gap: 3px;
@@ -13170,7 +12909,7 @@ html, body {
               display: flex;
               align-items: baseline;
               justify-content: space-between;
-              gap: 7px;
+              gap: 9px;
               width: 100%;
             }
             .opt6-ticker-label {
@@ -13201,15 +12940,18 @@ html, body {
             .opt6-ticker-unit {
               font-size: 9.5px;
               font-weight: 700;
-              color: #64748b;
+              color: #94a3b8 !important;
               letter-spacing: 0.04em;
             }
             .opt6-ticker-prev {
               font-size: 10.5px;
-              color: #64748b;
+              color: #94a3b8 !important;
               font-weight: 500;
               white-space: nowrap;
               font-variant-numeric: tabular-nums;
+            }
+            .opt6-ticker-badge:hover .opt6-ticker-prev {
+              color: #cbd5e1 !important;
             }
             .opt6-ticker-divider {
               width: 1px;
@@ -13223,41 +12965,8 @@ html, body {
               gap: 4px;
               padding: 2px 4px 2px 6px;
             }
-            .opt6-quick-toggle {
-              display: inline-flex;
-              padding: 2px;
-              border-radius: 6px;
-              background: rgba(255, 255, 255, 0.05);
-              border: 1px solid rgba(148, 163, 184, 0.22);
-            }
-            .opt6-quick-toggle button {
-              border: none;
-              background: transparent;
-              color: #94a3b8;
-              font-size: 10px;
-              font-weight: 700;
-              padding: 2px 7px;
-              border-radius: 4px;
-              cursor: pointer;
-              transition: all 0.14s ease;
-            }
-            .opt6-quick-toggle button.active {
-              background: #059669;
-              color: #ffffff;
-            }
-            .opt6-month-select {
-              height: 22px;
-              padding: 0 6px;
-              border-radius: 5px;
-              border: 1px solid rgba(148, 163, 184, 0.24);
-              background: rgba(255, 255, 255, 0.04);
-              color: #cbd5e1;
-              font-size: 10.5px;
-              font-weight: 600;
-              cursor: pointer;
-            }
 
-            /* Wrapped Business Unit Pills (No Scrollbar or Clipping) */
+            /* Wrapped Business Unit Pills */
             .opt6-bu-nav {
               display: flex;
               align-items: center;
@@ -13266,7 +12975,7 @@ html, body {
               margin-bottom: 14px;
             }
             .chip {
-              background-color: rgba(255, 255, 255, 0.045) !important;
+              background-color: rgba(15, 23, 42, 0.56) !important;
               border: 1px solid var(--opt6-border) !important;
               color: #cbd5e1 !important;
               font-size: 12px !important;
@@ -13282,13 +12991,15 @@ html, body {
               transform: translateY(-1px);
             }
             .chip.on {
-              background-color: #059669 !important;
-              border-color: #10b981 !important;
+              background-color: rgba(16, 185, 129, 0.88) !important;
+              border-color: rgba(52, 211, 153, 0.88) !important;
               color: #ffffff !important;
-              box-shadow: 0 2px 8px rgba(5, 150, 105, 0.28);
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.25),
+                0 4px 14px rgba(16, 185, 129, 0.32);
             }
 
-/* ---------- Fluid & Cinematic Global Motion (60/120fps GPU Composited) ---------- */
+            /* ---------- Fluid & Cinematic Global Motion (60/120fps GPU Composited) ---------- */
             .fc-block {
               transition:
                 opacity 620ms cubic-bezier(0.16, 1, 0.3, 1) var(--fc-delay, 0ms),
@@ -13312,25 +13023,32 @@ html, body {
                 border-color 220ms ease,
                 background-color 220ms ease;
             }
-
             .fc-expand-row {
               animation: fcExpandIn 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
             }
-
-            /* Modal Entrances */
             .fc-modal-backdrop {
+              background: rgba(3, 7, 18, 0.62) !important;
+              backdrop-filter: blur(8px);
+              -webkit-backdrop-filter: blur(8px);
               animation: fcFadeIn 200ms ease-out both;
             }
             .fc-modal-panel {
+              background: linear-gradient(
+                145deg,
+                rgba(19, 29, 48, 0.88) 0%,
+                rgba(9, 14, 24, 0.94) 100%
+              ) !important;
+              border: 1px solid rgba(255, 255, 255, 0.18) !important;
+              backdrop-filter: blur(var(--glass-blur)) saturate(145%);
+              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(145%);
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.16),
+                0 24px 64px rgba(0, 0, 0, 0.55) !important;
               animation: fcModalIn 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
             }
-
-            /* Smooth horizontal progress bar fills across all panels */
             .panel div[style*='border-radius: 999px'] > div {
               transition: width 760ms cubic-bezier(0.16, 1, 0.3, 1);
             }
-
-            /* Executive hover lift once cards have settled */
             .attr-kpi-grid-6 > div.fc-settled:hover,
             .cost-kpi-grid > div.fc-settled:hover,
             .opt6-kpi-grid > *.fc-settled:hover {
@@ -13339,51 +13057,27 @@ html, body {
             }
 
             @keyframes fcHeaderDrop {
-              0% {
-                opacity: 0;
-                transform: translate3d(0, -8px, 0);
-              }
-              100% {
-                opacity: 1;
-                transform: translate3d(0, 0, 0);
-              }
+              0% { opacity: 0; transform: translate3d(0, -8px, 0); }
+              100% { opacity: 1; transform: translate3d(0, 0, 0); }
             }
             @keyframes fcExpandIn {
-              0% {
-                opacity: 0;
-                transform: translate3d(0, -6px, 0);
-              }
-              100% {
-                opacity: 1;
-                transform: translate3d(0, 0, 0);
-              }
+              0% { opacity: 0; transform: translate3d(0, -6px, 0); }
+              100% { opacity: 1; transform: translate3d(0, 0, 0); }
             }
             @keyframes fcFadeIn {
               0% { opacity: 0; }
               100% { opacity: 1; }
             }
             @keyframes fcModalIn {
-              0% {
-                opacity: 0;
-                transform: translate3d(0, 14px, 0) scale(0.985);
-              }
-              100% {
-                opacity: 1;
-                transform: translate3d(0, 0, 0) scale(1);
-              }
+              0% { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.985); }
+              100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
             }
             @keyframes fcUnderlineIn {
-              0% {
-                opacity: 0;
-                transform: scaleX(0.35);
-              }
-              100% {
-                opacity: 1;
-                transform: scaleX(1);
-              }
+              0% { opacity: 0; transform: scaleX(0.35); }
+              100% { opacity: 1; transform: scaleX(1); }
             }
 
-            /* Option 1: Minimalist Underline View Switcher */
+            /* Minimalist Underline View Switcher */
             .opt1-tab-bar {
               display: flex;
               align-items: center;
@@ -13463,8 +13157,8 @@ html, body {
               font-weight: 700;
             }
 
-            /* Option 6 Top-Accented Minimalist KPI Cards */
-.opt6-kpi-grid {
+            /* Top-Accented Minimalist KPI Cards */
+            .opt6-kpi-grid {
               display: grid;
               grid-template-columns: repeat(7, minmax(0, 1fr));
               gap: 12px;
@@ -13488,42 +13182,58 @@ html, body {
                 display: none;
               }
             }
-.opt6-kpi-card {
-           background: var(--opt6-surface-soft);
-           border: 1px solid var(--opt6-border);
-           border-top: 2px solid rgba(148, 163, 184, 0.32);
-           border-radius: 12px;
-           padding: 13px 15px;
-           display: flex;
-           flex-direction: column;
-           justify-content: space-between;
-           gap: 6px;
-           min-height: 92px;
-           box-shadow:
-             inset 0 1px 0 rgba(255, 255, 255, 0.05),
-             0 6px 20px rgba(0, 0, 0, 0.24);
-         }
+            .opt6-kpi-card {
+              position: relative;
+              overflow: hidden;
+              background: var(--opt6-glass-sheen) !important;
+              border: 1px solid rgba(255, 255, 255, 0.14) !important;
+              border-top: 2px solid rgba(148, 163, 184, 0.32) !important;
+              border-radius: 12px;
+              padding: 13px 15px;
+              display: flex;
+              flex-direction: column;
+              justify-content: space-between;
+              gap: 6px;
+              min-height: 92px;
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.12),
+                0 6px 20px rgba(0, 0, 0, 0.26);
+            }
             .opt6-kpi-card.clickable {
               cursor: pointer;
             }
             .opt6-kpi-card.clickable:hover {
-              border-color: var(--opt6-border-strong);
-              background: rgba(30, 41, 59, 0.72);
+              border-color: rgba(255, 255, 255, 0.28) !important;
+              background: linear-gradient(
+                145deg,
+                rgba(42, 56, 80, 0.64) 0%,
+                rgba(15, 23, 42, 0.74) 60%
+              ) !important;
             }
             .opt6-kpi-card.accent-sky {
-              border-top-color: #38bdf8;
+              border-top-color: #38bdf8 !important;
+              background: linear-gradient(155deg, rgba(56, 189, 248, 0.18) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
+            }
+            .opt6-kpi-card.accent-indigo {
+              border-top-color: #818cf8 !important;
+              background: linear-gradient(155deg, rgba(129, 140, 248, 0.15) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
+            }
+            .opt6-kpi-card.accent-cyan {
+              border-top-color: #22d3ee !important;
+              background: linear-gradient(155deg, rgba(34, 211, 238, 0.15) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
             }
             .opt6-kpi-card.accent-emerald {
-              border-top-color: #10b981;
+              border-top-color: #10b981 !important;
+              background: linear-gradient(155deg, rgba(16, 185, 129, 0.19) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
             }
             .opt6-kpi-card.accent-gold {
-              border-top-color: #eab308;
-              background: linear-gradient(180deg, rgba(234, 179, 8, 0.09) 0%, rgba(17, 24, 39, 0.78) 100%);
+              border-top-color: #eab308 !important;
+              background: linear-gradient(155deg, rgba(234, 179, 8, 0.19) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
             }
             .opt6-kpi-card.accent-rose {
               border-top-color: #f87171 !important;
               background: linear-gradient(155deg, rgba(248, 113, 113, 0.19) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
-            }              
+            }
             .opt6-kpi-head {
               display: flex;
               align-items: center;
@@ -13543,7 +13253,7 @@ html, body {
             }
             .opt6-kpi-sub {
               font-size: 11px;
-              color: #64748b;
+              color: #94a3b8;
               font-weight: 500;
               line-height: 1.3;
             }
@@ -13556,17 +13266,54 @@ html, body {
               letter-spacing: 0.04em;
               white-space: nowrap;
             }
+            .opt6-kpi-bar {
+              position: absolute;
+              left: 0;
+              right: 0;
+              bottom: 0;
+              height: 3px;
+              background: rgba(255, 255, 255, 0.06);
+              overflow: hidden;
+              pointer-events: none;
+            }
+            .opt6-kpi-bar > span {
+              display: block;
+              height: 100%;
+              border-radius: 0 3px 3px 0;
+              transition: width 760ms cubic-bezier(0.22, 1, 0.36, 1);
+            }
 
-            /* Unified Sleek Tables Across All Sections */
+            /* Unified Sleek Tables & Dark Gold Crystal-Glass Grand Total Row */
+            main.wrap > section > .table-scroll {
+              background: var(--opt6-glass-sheen) !important;
+              border: 1px solid var(--opt6-border) !important;
+              backdrop-filter: none !important;
+              -webkit-backdrop-filter: none !important;
+              box-shadow:
+                inset 0 1px 0 rgba(255, 255, 255, 0.14),
+                0 12px 32px rgba(0, 0, 0, 0.32);
+            }
             table.bu-table {
               width: 100% !important;
             }
-table.bu-table,
-         table.jobs {
-           background-color: rgba(13, 20, 36, 0.76) !important;
-           color: #f1f5f9 !important;
-           border-collapse: collapse;
-         }
+            table.bu-table,
+            table.jobs {
+              background-color: transparent !important;
+              color: #f1f5f9 !important;
+              border-collapse: collapse;
+            }
+            table.bu-table thead th,
+            table.jobs thead th {
+              background-color: rgba(15, 23, 42, 0.48) !important;
+              font-style: normal !important;
+              text-transform: uppercase !important;
+              font-size: 11px !important;
+              font-weight: 700 !important;
+              letter-spacing: 0.06em !important;
+              color: #94a3b8 !important;
+              padding-top: 12px !important;
+              padding-bottom: 12px !important;
+            }
             table.bu-table td,
             table.jobs td {
               border-bottom-color: rgba(148, 163, 184, 0.08) !important;
@@ -13574,7 +13321,7 @@ table.bu-table,
             }
             table.bu-table tbody tr:hover,
             table.jobs tbody tr:hover {
-              background: rgba(56, 189, 248, 0.055) !important;
+              background: rgba(255, 255, 255, 0.055) !important;
             }
             table.bu-table,
             table.bu-table tr,
@@ -13586,11 +13333,65 @@ table.bu-table,
             table.jobs td {
               border-color: rgba(148, 163, 184, 0.09) !important;
             }
+            /* Dark Gold Crystal-Glass Grand Total Row (Overrides legacy bright yellow tfoot) */
+            table.bu-table tfoot tr {
+              background: linear-gradient(
+                90deg,
+                rgba(234, 179, 8, 0.20) 0%,
+                rgba(15, 23, 42, 0.84) 48%,
+                rgba(16, 185, 129, 0.14) 100%
+              ) !important;
+              box-shadow: inset 4px 0 0 #eab308 !important;
+            }
+            table.bu-table tfoot td {
+              background: transparent !important;
+              color: #f8fafc !important;
+              font-weight: 800 !important;
+              border-top: 1.5px solid rgba(234, 179, 8, 0.50) !important;
+              border-bottom: none !important;
+              padding-top: 13px !important;
+              padding-bottom: 13px !important;
+            }
+            table.bu-table tfoot td:first-child {
+              color: #fde047 !important;
+              letter-spacing: 0.02em;
+            }
+            table.bu-table tfoot td:last-child {
+              color: #fde047 !important;
+            }
             table.bu-table button.link {
+              display: inline-flex !important;
+              align-items: center !important;
+              gap: 7px !important;
               color: #e2e8f0 !important;
-              border-bottom-color: rgba(148, 163, 184, 0.25) !important;
-              text-decoration-color: rgba(148, 163, 184, 0.25) !important;
+              border-bottom: none !important;
+              text-decoration: none !important;
               font-weight: 600;
+            }
+            table.bu-table button.link:hover {
+              color: #ffffff !important;
+            }
+            .bu-chevron {
+              color: #64748b;
+              flex-shrink: 0;
+              transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s ease;
+            }
+            .bu-chevron.open {
+              transform: rotate(90deg);
+              color: #34d399;
+            }
+            table.bu-table button.link:hover .bu-chevron {
+              color: #cbd5e1;
+            }
+            .bu-zero {
+              color: #94a3b8;
+              opacity: 0.32;
+              font-weight: 500;
+              font-variant-numeric: tabular-nums;
+            }
+            .bu-metric-pill:hover {
+              transform: translateY(-1px);
+              filter: brightness(1.16);
             }
             .table-scroll {
               overflow-x: auto !important;
@@ -13620,193 +13421,8 @@ table.bu-table,
             svg {
               background: transparent !important;
             }
-              /* Crystal-Glass Overrides for Header Pills, BU Chips, KPIs, Tables & Modals */
-            .opt6-brand-lockup,
-            .opt6-entity-seg,
-            .opt6-ticker-shell {
-              background: rgba(15, 23, 42, var(--glass-alpha)) !important;
-              border-color: rgba(255, 255, 255, 0.16) !important;
-              backdrop-filter: blur(var(--glass-blur)) saturate(165%);
-              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
-              box-shadow:
-                inset 0 1px 0 rgba(255, 255, 255, 0.16),
-                0 6px 22px rgba(0, 0, 0, 0.26);
-            }
-            .chip {
-              background: rgba(255, 255, 255, 0.06) !important;
-              border-color: rgba(255, 255, 255, 0.14) !important;
-              backdrop-filter: blur(18px) saturate(155%);
-              -webkit-backdrop-filter: blur(18px) saturate(155%);
-            }
-            .chip.on {
-              background: rgba(16, 185, 129, 0.85) !important;
-              border-color: rgba(52, 211, 153, 0.88) !important;
-              box-shadow:
-                inset 0 1px 0 rgba(255, 255, 255, 0.25),
-                0 4px 16px rgba(16, 185, 129, 0.34);
-            }
-            .opt6-kpi-card {
-              background: var(--opt6-glass-sheen) !important;
-              border: 1px solid rgba(255, 255, 255, 0.15) !important;
-              border-top-width: 2px !important;
-              backdrop-filter: blur(var(--glass-blur)) saturate(165%);
-              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
-              box-shadow:
-                inset 0 1px 0 rgba(255, 255, 255, 0.18),
-                0 8px 26px rgba(0, 0, 0, 0.28);
-            }
-            .opt6-kpi-card.clickable:hover {
-              background: linear-gradient(
-                145deg,
-                rgba(255, 255, 255, 0.14) 0%,
-                rgba(15, 23, 42, 0.26) 60%
-              ) !important;
-              border-color: rgba(255, 255, 255, 0.28) !important;
-            }
-            .opt6-kpi-card.accent-sky {
-              border-top-color: #38bdf8 !important;
-              background: linear-gradient(155deg, rgba(56, 189, 248, 0.18) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
-            }
-            .opt6-kpi-card.accent-emerald {
-              border-top-color: #10b981 !important;
-              background: linear-gradient(155deg, rgba(16, 185, 129, 0.19) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
-            }
-            .opt6-kpi-card.accent-gold {
-              border-top-color: #eab308 !important;
-              background: linear-gradient(155deg, rgba(234, 179, 8, 0.19) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
-            }
 
-            /* Frosted Outer Manpower Table */
-            main.wrap > section > .table-scroll {
-              background: var(--opt6-glass-sheen) !important;
-              border: 1px solid var(--opt6-border) !important;
-              backdrop-filter: blur(var(--glass-blur)) saturate(165%);
-              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(165%);
-              box-shadow:
-                inset 0 1px 0 rgba(255, 255, 255, 0.16),
-                0 12px 34px rgba(0, 0, 0, 0.32);
-            }
-            table.bu-table,
-            table.jobs {
-              background-color: transparent !important;
-            }
-            table.bu-table thead th,
-            table.jobs thead th {
-              background-color: rgba(15, 23, 42, 0.34) !important;
-            }
-            table.bu-table tbody tr:hover,
-            table.jobs tbody tr:hover {
-              background: rgba(255, 255, 255, 0.065) !important;
-            }
-
-            /* Frosted Glass Modals (kept denser so underlying numbers don't bleed through) */
-            .fc-modal-backdrop {
-              background: rgba(3, 7, 18, 0.6) !important;
-              backdrop-filter: blur(10px);
-              -webkit-backdrop-filter: blur(10px);
-            }
-            .fc-modal-panel {
-              background: linear-gradient(
-                145deg,
-                rgba(19, 29, 48, 0.82) 0%,
-                rgba(9, 14, 24, 0.88) 100%
-              ) !important;
-              border: 1px solid rgba(255, 255, 255, 0.18) !important;
-              backdrop-filter: blur(var(--glass-blur)) saturate(160%);
-              -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(160%);
-              box-shadow:
-                inset 0 1px 0 rgba(255, 255, 255, 0.16),
-                0 24px 64px rgba(0, 0, 0, 0.55) !important;
-            }
-
-            /* Accessibility: Honor OS Reduced Motion Preference */
-            @media (prefers-reduced-motion: reduce) {
-              header.top,
-              .fc-block.fc-visible,
-              .fc-row.fc-visible,
-              .fc-expand-row,
-              .fc-visible .fc-svg-bar,
-              .fc-visible .fc-svg-line,
-              .fc-modal-backdrop,
-              .fc-modal-panel,
-              .opt1-tab-btn.active::after {
-                animation: none !important;
-              }
-              .fc-block.fc-pending,
-              .fc-row.fc-pending,
-              .fc-pending .fc-svg-bar {
-                opacity: 1 !important;
-                transform: none !important;
-              }
-              .fc-pending .fc-svg-line {
-                stroke-dasharray: none !important;
-                stroke-dashoffset: 0 !important;
-              }
-              .attr-kpi-grid-6 > div:hover,
-              .cost-kpi-grid > div:hover,
-              .opt6-kpi-grid > *:hover,
-              .chip:hover {
-                transform: none !important;
-              }
-            }
-              /* ---------- UI Polish Upgrades ---------- */
-
-            /* 1. Table Typography, Chevrons & Dimmed Zeros */
-            table.bu-table thead th,
-            table.jobs thead th {
-              font-style: normal !important;
-              text-transform: uppercase !important;
-              font-size: 11px !important;
-              font-weight: 700 !important;
-              letter-spacing: 0.06em !important;
-              color: #94a3b8 !important;
-              padding-top: 12px !important;
-              padding-bottom: 12px !important;
-            }
-            table.bu-table button.link {
-              display: inline-flex !important;
-              align-items: center !important;
-              gap: 7px !important;
-              border-bottom: none !important;
-              text-decoration: none !important;
-            }
-            table.bu-table button.link:hover {
-              color: #ffffff !important;
-            }
-            .bu-chevron {
-              color: #64748b;
-              flex-shrink: 0;
-              transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s ease;
-            }
-            .bu-chevron.open {
-              transform: rotate(90deg);
-              color: #34d399;
-            }
-            table.bu-table button.link:hover .bu-chevron {
-              color: #cbd5e1;
-            }
-            .bu-zero {
-              color: #94a3b8;
-              opacity: 0.32;
-              font-weight: 500;
-              font-variant-numeric: tabular-nums;
-            }
-            .bu-metric-pill:hover {
-              transform: translateY(-1px);
-              filter: brightness(1.16);
-            }
-
-            /* 2. Header & Ticker Contrast */
-            .opt6-ticker-unit,
-            .opt6-ticker-prev {
-              color: #94a3b8 !important;
-            }
-            .opt6-ticker-badge:hover .opt6-ticker-prev {
-              color: #cbd5e1 !important;
-            }
-            .opt6-ticker-bottom {
-              gap: 9px !important;
-            }
+            /* Header Search Trigger & Toolbar Controls */
             .opt6-search-trigger {
               display: inline-flex;
               align-items: center;
@@ -13815,18 +13431,16 @@ table.bu-table,
               padding: 0 10px;
               border-radius: 7px;
               border: 1px solid rgba(255, 255, 255, 0.15);
-              background: rgba(15, 23, 42, 0.35);
+              background: rgba(15, 23, 42, 0.48);
               color: #cbd5e1;
               font-size: 12px;
               font-weight: 600;
               cursor: pointer;
-              backdrop-filter: blur(14px);
-              -webkit-backdrop-filter: blur(14px);
               transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
             }
             .opt6-search-trigger:hover {
               border-color: rgba(56, 189, 248, 0.5);
-              background: rgba(56, 189, 248, 0.12);
+              background: rgba(56, 189, 248, 0.14);
               color: #ffffff;
             }
             .opt6-search-kbd {
@@ -13838,69 +13452,17 @@ table.bu-table,
               background: rgba(255, 255, 255, 0.08);
               border: 1px solid rgba(255, 255, 255, 0.14);
             }
-
-            /* 3. KPI Card Balance & Glass Cursor Glow */
-            .opt6-kpi-card {
-              position: relative;
-              overflow: hidden;
-            }
-            .opt6-kpi-card::after {
-              content: '';
-              position: absolute;
-              inset: 0;
-              border-radius: inherit;
-              pointer-events: none;
-              opacity: 0;
-              transition: opacity 0.22s ease;
-              background: radial-gradient(
-                240px circle at var(--mx, 50%) var(--my, 50%),
-                rgba(255, 255, 255, 0.16),
-                rgba(56, 189, 248, 0.06) 40%,
-                transparent 72%
-              );
-            }
-            .opt6-kpi-card:hover::after {
-              opacity: 1;
-            }
-            .opt6-kpi-card.accent-indigo {
-              border-top-color: #818cf8 !important;
-              background: linear-gradient(155deg, rgba(129, 140, 248, 0.15) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
-            }
-            .opt6-kpi-card.accent-cyan {
-              border-top-color: #22d3ee !important;
-              background: linear-gradient(155deg, rgba(34, 211, 238, 0.15) 0%, rgba(15, 23, 42, var(--glass-alpha)) 62%) !important;
-            }
-            .opt6-kpi-bar {
-              position: absolute;
-              left: 0;
-              right: 0;
-              bottom: 0;
-              height: 3px;
-              background: rgba(255, 255, 255, 0.06);
-              overflow: hidden;
-              pointer-events: none;
-            }
-            .opt6-kpi-bar > span {
-              display: block;
-              height: 100%;
-              border-radius: 0 3px 3px 0;
-              transition: width 760ms cubic-bezier(0.22, 1, 0.36, 1);
-            }
-
-            /* 4. Toolbar Glass Alignment */
             .opt6-toolbar-select {
               height: 36px !important;
               padding: 0 12px !important;
               border-radius: 9px !important;
-              background: rgba(15, 23, 42, 0.34) !important;
+              background: rgba(15, 23, 42, 0.56) !important;
               color: #f8fafc !important;
               border: 1px solid rgba(56, 189, 248, 0.42) !important;
               font-weight: 600 !important;
               font-size: 12.5px !important;
               cursor: pointer;
-              backdrop-filter: blur(16px);
-              -webkit-backdrop-filter: blur(16px);
-              box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+              box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
             }
             .opt6-toolbar-alert {
               display: inline-flex;
@@ -13912,16 +13474,44 @@ table.bu-table,
               font-weight: 700;
               font-size: 12.5px;
               cursor: pointer;
-              backdrop-filter: blur(16px);
-              -webkit-backdrop-filter: blur(16px);
-              box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
-            }  
-          `}          
-          </style>
+              box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+            }
+
+            /* Accessibility: Honor OS Reduced Motion Preference */
+            @media (prefers-reduced-motion: reduce) {
+              header.top,
+              .fc-block.fc-visible,
+              .fc-row.fc-visible,
+              .fc-expand-row,
+              .fc-modal-backdrop,
+              .fc-modal-panel,
+              .opt1-tab-btn.active::after {
+                animation: none !important;
+              }
+              .fc-block.fc-pending,
+              .fc-row.fc-pending {
+                opacity: 1 !important;
+                transform: none !important;
+              }
+              .attr-kpi-grid-6 > div:hover,
+              .cost-kpi-grid > div:hover,
+              .opt6-kpi-grid > *:hover,
+              .chip:hover {
+                transform: none !important;
+              }
+            }
+          `}</style>
 
           <header className="top">
             <div className="top-inner" style={{ display: 'block' }}>
-              {data && (
+              {/* Slim Utility Strip: Timestamp, Quick Search, Refresh, Sign Out */}
+              <div className="opt6-utility-bar">
+                {data && (
+                  <span className="stamp" style={{ fontSize: '11.5px', color: '#94a3b8', marginRight: 'auto' }}>
+                    Last synced {updated} IST
+                  </span>
+                )}
+                {data && (
                   <button
                     type="button"
                     className="opt6-search-trigger"
@@ -13935,13 +13525,6 @@ table.bu-table,
                     <span>Search</span>
                     <kbd className="opt6-search-kbd">Ctrl K</kbd>
                   </button>
-                )}
-              {/* Slim Utility Strip: Timestamp, Refresh, Sign Out */}
-              <div className="opt6-utility-bar">
-                {data && (
-                  <span className="stamp" style={{ fontSize: '11.5px', color: '#94a3b8', marginRight: 'auto' }}>
-                    Last synced {updated} IST
-                  </span>
                 )}
                 <button
                   type="button"
@@ -13977,7 +13560,7 @@ table.bu-table,
                 )}
               </div>
 
-              {/* Main Option 6 Header: Brand + Title + Entity Switcher + Mini Conversion Tickers */}
+              {/* Main Header: Brand + Title + Entity Switcher + Mini Conversion Tickers */}
               <div
                 className="opt6-header-main"
                 style={{
@@ -14076,7 +13659,7 @@ table.bu-table,
                   )}
                 </div>
 
-{data && (
+                {data && (
                   <ConversionTickerGroup
                     funnelAnalytics={data.funnelAnalytics}
                     attritionData={data.attrition}
@@ -14183,7 +13766,7 @@ table.bu-table,
                     <div className="opt6-kpi-sub">Click for Ad-Hoc · Approved · C/F</div>
                   </div>
 
-<div className="opt6-kpi-card accent-indigo">
+                  <div className="opt6-kpi-card accent-indigo">
                     <div className="opt6-kpi-head">
                       <span>Yet to Offer</span>
                       <span
@@ -14251,6 +13834,7 @@ table.bu-table,
                       <span style={{ width: `${kpi.total > 0 ? Math.min(100, (kpi.joined / kpi.total) * 100) : 0}%`, background: '#10b981' }} />
                     </div>
                   </div>
+
                   <div
                     className="opt6-kpi-card accent-gold clickable"
                     role="button"
@@ -14284,6 +13868,7 @@ table.bu-table,
                       Click for On Track · Delayed · Critical
                     </div>
                   </div>
+
                   <div
                     className="opt6-kpi-card accent-rose clickable"
                     role="button"
@@ -14339,7 +13924,7 @@ table.bu-table,
                   </div>
                 </section>
 
-<section data-motion="reveal">
+                <section data-motion="reveal">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
                     <h2 style={{ margin: 0 }}>Manpower by Business Unit</h2>
 
@@ -14545,7 +14130,7 @@ table.bu-table,
                   </div>
                 </section>
 
-                {/* Minimalist Underline View Switcher (Option 1) */}
+                {/* Minimalist Underline View Switcher */}
                 <div
                   role="tablist"
                   aria-label="Dashboard View Switcher"
@@ -14683,7 +14268,6 @@ table.bu-table,
                 {checks.length > 0 && (
                   <details className="checks">
                     <summary>{checks.length} {checks.length === 1 ? 'row needs' : 'rows need'} a look in the sheet</summary>
-
                     <ul>
                       {checks.map((c, i) => (
                         <li key={`${c.jobId}-${i}`}><span className="mono">{c.jobId}</span> · {c.businessUnit} · {c.issue}</li>
@@ -14723,13 +14307,15 @@ table.bu-table,
             selectedBu={bu}
             unitTitle={currentMeta.title}
           />
-         <CurrentMonthAttritionModal
+
+          <CurrentMonthAttritionModal
             open={showCurrentAttritionModal}
             onClose={() => setShowCurrentAttritionModal(false)}
             attritionSummary={currentMonthAttrition}
             selectedBu={bu}
             unitTitle={currentMeta.title}
           />
+
           <QuickSearchModal
             open={showQuickSearch}
             onClose={() => setShowQuickSearch(false)}
@@ -14749,6 +14335,7 @@ table.bu-table,
             onSelectTab={(tab) => setMainSectionTab(tab)}
             onOpenAttritionModal={() => setShowCurrentAttritionModal(true)}
           />
+
           {modalData && (
             <CandidateModal modalData={modalData} onClose={() => setModalData(null)} />
           )}
