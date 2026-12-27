@@ -4301,7 +4301,7 @@ function RecruitmentFunnelAndBifurcationSection({
         width: '100%',
         maxWidth: '100%',
         overflow: 'hidden',
-        fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        fontFamily: 'var(--font-body), Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       }}
     >
       <style jsx>{`
@@ -5451,7 +5451,7 @@ function CostAndRoiAnalyticsSection({
         width: '100%',
         maxWidth: '100%',
         overflow: 'hidden',
-        fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        fontFamily: 'var(--font-body), Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       }}
     >
       <div
@@ -10650,7 +10650,7 @@ function AttritionAnalyticsSection({
         width: '100%',
         maxWidth: '100%',
         overflow: 'hidden',
-        fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+        fontFamily: 'var(--font-body), Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
       }}
     >
       <style jsx>{`
@@ -12079,11 +12079,15 @@ export default function Dashboard({ unitKey = 'overall' }) {
               --opt6-border: rgba(255, 255, 255, 0.15);
               --opt6-border-strong: rgba(255, 255, 255, 0.26);
             }
-            html, body {
+html, body {
               background-color: var(--opt6-bg) !important;
               color: #f1f5f9 !important;
-              font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+              font-family: var(--font-body), 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
               -webkit-font-smoothing: antialiased;
+              -moz-osx-font-smoothing: grayscale;
+            }
+            button, input, select, textarea {
+              font-family: inherit;
             }
             .page {
               position: relative;
@@ -12124,10 +12128,33 @@ export default function Dashboard({ unitKey = 'overall' }) {
               position: relative;
               z-index: 1;
             }
-            h1, h2, h3, h4, .n, td.n, th.n, .mono {
-              font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+/* Headings & Hero KPI Numerals — Plus Jakarta Sans (-0.028em) */
+            h1, h2, h3, h4,
+            .opt6-title-row h1,
+            .panel h2,
+            section.panel h2,
+            main section > div > h2,
+            .opt6-kpi-num,
+            .opt6-ticker-val,
+            .attr-kpi-grid-6 > div > div:nth-child(2),
+            .cost-kpi-grid > div > div:nth-child(2) > span:first-child {
+              font-family: var(--font-heading), 'Plus Jakarta Sans', var(--font-body), sans-serif !important;
               font-variant-numeric: tabular-nums;
-              letter-spacing: -0.02em;
+              letter-spacing: -0.028em;
+            }
+
+            /* Table Numbers & Data Cells — Inter (Tabular Aligned) */
+            .n, td.n, th.n {
+              font-family: var(--font-body), 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+              font-variant-numeric: tabular-nums;
+              letter-spacing: -0.01em;
+            }
+
+            /* IDs, Dates, CTC Arrows & Code — JetBrains Mono */
+            .mono, td.mono, span.mono, code {
+              font-family: var(--font-mono), 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace !important;
+              font-variant-numeric: tabular-nums;
+              letter-spacing: -0.01em;
             }
             .wrap, .top-inner {
               max-width: 100% !important;
