@@ -30,6 +30,11 @@
     --warn: #e6b422;
   }
 }
+:root {
+  --font-heading: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
 
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
