@@ -547,7 +547,7 @@ function useFluidCinematicMotion(containerRef, deps = []) {
     const timers = [];
 
     const isChartSvg = (svg) => {
-      if (!svg || svg.closest('[data-screenshot-mode="true"]')) return false;
+      if (!svg || svg.closest('[data-screenshot-mode="true"], [data-motion-managed="self"]')) return false;
       const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
       if (vb.length !== 4 || vb[2] < 360 || vb[3] < 180) return false;
       return Boolean(
@@ -2815,12 +2815,13 @@ function MomLineChart({ series, selectedBu, onSelectPoint }) {
         </span>
       </div>
 
-      <div
+<div
         ref={chartWrapRef}
         className="table-scroll"
         style={{ width: '100%', maxWidth: '100%', overflowX: 'auto' }}
       >
         <svg
+          data-motion-managed="self"
           width={width}
           height={height}
           viewBox={`0 0 ${width} ${height}`}
@@ -2837,8 +2838,26 @@ function MomLineChart({ series, selectedBu, onSelectPoint }) {
             );
           })}
 
-          <polyline fill="none" stroke="#38bdf8" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" points={offeredPoints} />
-          <polyline fill="none" stroke="#10b981" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" points={joinedPoints} />
+          <polyline
+            pathLength="100"
+            className="mom-line-draw"
+            fill="none"
+            stroke="#38bdf8"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            points={offeredPoints}
+          />
+          <polyline
+            pathLength="100"
+            className="mom-line-draw mom-line-draw--delay"
+            fill="none"
+            stroke="#10b981"
+            strokeWidth="3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            points={joinedPoints}
+          />
 
           {chartData.map((d, i) => {
             const x = getX(i);
@@ -12654,8 +12673,12 @@ export default function Dashboard({ unitKey = 'overall' }) {
             .page::after {
               display: none !important;
             }
-            .page > header.top,
-            body.is-scrolling header.top,
+.page > header.top,
+.page > main.wrap {
+  position: relative;
+  z-index: 1;
+}
+body.is-scrolling header.top,
 body.is-scrolling .fc-modal-backdrop,
 body.is-scrolling .fc-modal-panel {
   backdrop-filter: none !important;
@@ -12665,10 +12688,6 @@ body.is-scrolling .fc-modal-panel {
   content-visibility: auto;
   contain-intrinsic-size: auto 480px;
 }
-            .page > main.wrap {
-              position: relative;
-              z-index: 1;
-            }
 
             /* Headings & Hero KPI Numerals — Plus Jakarta Sans (-0.028em) */
             h1, h2, h3, h4,
@@ -13542,6 +13561,25 @@ body.is-scrolling .fc-modal-panel {
               .opt6-kpi-grid > *:hover,
               .chip:hover {
                 transform: none !important;
+              }
+            }
+              .mom-line-draw {
+              stroke-dasharray: 100;
+              stroke-dashoffset: 100;
+              animation: momLineDraw 1050ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+            }
+            .mom-line-draw--delay {
+              animation-delay: 140ms;
+            }
+            @keyframes momLineDraw {
+              to {
+                stroke-dashoffset: 0;
+              }
+            }
+            @media (prefers-reduced-motion: reduce) {
+              .mom-line-draw {
+                animation: none;
+                stroke-dashoffset: 0;
               }
             }
           `}</style>
