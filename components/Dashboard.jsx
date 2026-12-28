@@ -432,9 +432,29 @@ function useFluidCinematicMotion(containerRef, deps = []) {
 
     const reduced =
       window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduced) return;
 
-    // 1. Lightweight Scroll Reveal for Cards & Panels (no MutationObserver overhead)
+    // Keep passive scroll-state tracking even in reduced-motion mode so backdrop-filter pauses
+    let scrollTimer = null;
+    const onScroll = () => {
+      if (!document.body.classList.contains('is-scrolling')) {
+        document.body.classList.add('is-scrolling');
+      }
+      window.clearTimeout(scrollTimer);
+      scrollTimer = window.setTimeout(() => {
+        document.body.classList.remove('is-scrolling');
+      }, 140);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+
+    if (reduced) {
+      return () => {
+        window.removeEventListener('scroll', onScroll);
+        window.clearTimeout(scrollTimer);
+        document.body.classList.remove('is-scrolling');
+      };
+    }
+
+    // 1. Lightweight Scroll Reveal for Cards & Panels (kept)
     const REVEAL_SELECTORS = [
       '.panel',
       '.opt6-kpi-grid > *',
@@ -452,15 +472,18 @@ function useFluidCinematicMotion(containerRef, deps = []) {
     const MULTI_CARD_CHILD =
       '.attr-kpi-grid-6, .funnel-visual-top, .channel-analysis-grid, .cost-kpi-grid, .daily-top-grid';
 
+    const revealTimers = [];
+
     const revealNode = (el) => {
-      if (el.dataset.fcState === 'done') return;
+      if (!el || el.dataset.fcState === 'done') return;
       el.dataset.fcState = 'done';
       el.classList.remove('fc-pending');
       el.classList.add('fc-visible');
-      setTimeout(() => {
+      const id = window.setTimeout(() => {
         el.classList.add('fc-settled');
         el.style.removeProperty('--fc-delay');
       }, 720);
+      revealTimers.push(id);
     };
 
     const observer = new IntersectionObserver(
@@ -511,12 +534,12 @@ function useFluidCinematicMotion(containerRef, deps = []) {
 
     let revealRaf = 0;
     if (immediate.length) {
-      revealRaf = requestAnimationFrame(() => {
+      revealRaf = window.requestAnimationFrame(() => {
         immediate.forEach(revealNode);
       });
     }
 
-    // 2. Lightweight GPU Chart Motion (Stroke Draw + Bar Cascade · 1.25s · Play Once on Scroll-In)
+    // 2. GPU Chart Motion (Stroke Draw + Bar Cascade · Play Once on Scroll-In)
     const DUR_LINE = 1250;
     const DUR_BAR = 780;
     const EASE_LINE = 'cubic-bezier(0.22, 1, 0.36, 1)';
@@ -533,6 +556,9 @@ function useFluidCinematicMotion(containerRef, deps = []) {
     };
 
     const prepChart = (svg) => {
+      if (svg.dataset.fcChartPlayed === '1' || svg._fcPrepped) return;
+      svg._fcPrepped = true;
+
       const bars = Array.from(svg.querySelectorAll('rect[rx="3"], rect[rx="5"]')).filter(
         (r) => (r.getAttribute('fill') || '').toLowerCase() !== 'transparent'
       );
@@ -571,12 +597,13 @@ function useFluidCinematicMotion(containerRef, deps = []) {
     };
 
     const playChart = (svg) => {
-      if (svg.dataset.fcChartPlayed === '1') return;
+      if (!svg || svg.dataset.fcChartPlayed === '1') return;
       svg.dataset.fcChartPlayed = '1';
+
       const { bars = [], solidLines = [] } = svg._fcParts || {};
       const lineBaseDelay = bars.length > 0 ? 180 : 40;
 
-      requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
         bars.forEach((bar, i) => {
           const delay = Math.min(i, 24) * 28;
           bar.style.transition = `transform ${DUR_BAR}ms ${EASE_BAR} ${delay}ms, opacity 420ms ease-out ${delay}ms`;
@@ -589,9 +616,10 @@ function useFluidCinematicMotion(containerRef, deps = []) {
           line.style.transition = `stroke-dashoffset ${DUR_LINE}ms ${EASE_LINE} ${delay}ms`;
           line.style.strokeDashoffset = '0px';
           timers.push(
-            setTimeout(() => {
+            window.setTimeout(() => {
               line.style.transition = 'none';
               line.style.strokeDasharray = 'none';
+              line.style.strokeDashoffset = '';
             }, delay + DUR_LINE + 60)
           );
         });
@@ -611,19 +639,25 @@ function useFluidCinematicMotion(containerRef, deps = []) {
       { threshold: 0.1 }
     );
 
-    const chartSvgs = Array.from(root.querySelectorAll('svg')).filter(isChartSvg);
+    const chartSvgs = Array.from(root.querySelectorAll('svg')).filter(
+      (svg) => isChartSvg(svg) && svg.dataset.fcChartPlayed !== '1'
+    );
     chartSvgs.forEach((svg) => {
-      delete svg.dataset.fcChartPlayed;
       prepChart(svg);
       chartObserver.observe(svg);
     });
 
     return () => {
-      if (revealRaf) cancelAnimationFrame(revealRaf);
-      timers.forEach((t) => clearTimeout(t));
+      if (revealRaf) window.cancelAnimationFrame(revealRaf);
+      revealTimers.forEach((t) => window.clearTimeout(t));
+      timers.forEach((t) => window.clearTimeout(t));
       observer.disconnect();
       chartObserver.disconnect();
+      window.removeEventListener('scroll', onScroll);
+      window.clearTimeout(scrollTimer);
+      document.body.classList.remove('is-scrolling');
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }
 
@@ -12621,6 +12655,16 @@ export default function Dashboard({ unitKey = 'overall' }) {
               display: none !important;
             }
             .page > header.top,
+            body.is-scrolling header.top,
+body.is-scrolling .fc-modal-backdrop,
+body.is-scrolling .fc-modal-panel {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.report-section-lazy {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 480px;
+}
             .page > main.wrap {
               position: relative;
               z-index: 1;
@@ -13688,7 +13732,7 @@ export default function Dashboard({ unitKey = 'overall' }) {
             )}
             {notice && <div className="note" role="status">{notice}</div>}
             {data?.source === 'mock' && <div className="note">Showing generated sample data, not your sheet.</div>}
-            {!data && !error && <p className="muted loading">Loading TA data…</p>}
+            {!data && !error && (refreshing ? null : <p className="muted loading">Loading TA data…</p>)}
 
             {data && (
               <>
@@ -14202,7 +14246,7 @@ export default function Dashboard({ unitKey = 'overall' }) {
                   })}
                 </div>
 
-                {mainSectionTab === 'reports' ? (
+{mainSectionTab === 'reports' ? (
                   <>
                     <MomLineChart
                       series={data.momSeries || []}
@@ -14215,38 +14259,44 @@ export default function Dashboard({ unitKey = 'overall' }) {
                       selectedBu={bu}
                     />
 
-                    <CostAndRoiAnalyticsSection
-                      costAnalytics={data.costAnalytics}
-                      costAnalyticsOverall={
-                        data.costAnalyticsOverall ||
-                        datasets.mu?.costAnalyticsOverall ||
-                        datasets.tetr?.costAnalyticsOverall
-                      }
-                      unitKey={activeUnit}
-                      selectedBu={bu}
-                    />
+                    <div className="report-section-lazy">
+                      <CostAndRoiAnalyticsSection
+                        costAnalytics={data.costAnalytics}
+                        costAnalyticsOverall={
+                          data.costAnalyticsOverall ||
+                          datasets.mu?.costAnalyticsOverall ||
+                          datasets.tetr?.costAnalyticsOverall
+                        }
+                        unitKey={activeUnit}
+                        selectedBu={bu}
+                      />
+                    </div>
 
-                    <ChannelAnalysisSection
-                      channelBreakdown={data.channelBreakdown || {}}
-                      channelBreakdownByBu={data.channelBreakdownByBu || {}}
-                      currentChannelBreakdown={data.currentChannelBreakdown || {}}
-                      currentChannelBreakdownByBu={data.currentChannelBreakdownByBu || {}}
-                      channelEfficiencyOverall={data.channelEfficiencyOverall || {}}
-                      channelEfficiencyOverallByBu={data.channelEfficiencyOverallByBu || {}}
-                      channelEfficiencyMonthly={data.channelEfficiencyMonthly || {}}
-                      channelEfficiencyMonthlyByBu={data.channelEfficiencyMonthlyByBu || {}}
-                      channelMomSeries={data.channelMomSeries || []}
-                      channelMomByBu={data.channelMomByBu || {}}
-                      selectedBu={bu}
-                    />
+                    <div className="report-section-lazy">
+                      <ChannelAnalysisSection
+                        channelBreakdown={data.channelBreakdown || {}}
+                        channelBreakdownByBu={data.channelBreakdownByBu || {}}
+                        currentChannelBreakdown={data.currentChannelBreakdown || {}}
+                        currentChannelBreakdownByBu={data.currentChannelBreakdownByBu || {}}
+                        channelEfficiencyOverall={data.channelEfficiencyOverall || {}}
+                        channelEfficiencyOverallByBu={data.channelEfficiencyOverallByBu || {}}
+                        channelEfficiencyMonthly={data.channelEfficiencyMonthly || {}}
+                        channelEfficiencyMonthlyByBu={data.channelEfficiencyMonthlyByBu || {}}
+                        channelMomSeries={data.channelMomSeries || []}
+                        channelMomByBu={data.channelMomByBu || {}}
+                        selectedBu={bu}
+                      />
+                    </div>
 
-                    <RecruiterPerformanceSection
-                      recruiterPerformance={data.recruiterPerformance}
-                      recruiterPerformanceByBu={data.recruiterPerformanceByBu}
-                      momSeries={data.momSeries || []}
-                      selectedBu={bu}
-                      onOpenCandidateModal={setModalData}
-                    />
+                    <div className="report-section-lazy">
+                      <RecruiterPerformanceSection
+                        recruiterPerformance={data.recruiterPerformance}
+                        recruiterPerformanceByBu={data.recruiterPerformanceByBu}
+                        momSeries={data.momSeries || []}
+                        selectedBu={bu}
+                        onOpenCandidateModal={setModalData}
+                      />
+                    </div>
                   </>
                 ) : mainSectionTab === 'compliance' ? (
                   <ComplianceSection
